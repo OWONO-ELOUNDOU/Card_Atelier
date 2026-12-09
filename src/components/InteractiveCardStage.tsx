@@ -2,21 +2,19 @@ import React, {useState} from 'react';
 import {RotateCw, Ruler} from 'lucide-react';
 import {motion, useReducedMotion} from 'motion/react';
 import type {
-  BusinessCardData,
-  CardBackVariant,
+  CardDesignConfig,
+  CardDimensionSpec,
   CardSide,
   ColorPalette,
-  QrPayloadMode,
   StageViewMode,
 } from '../types/card';
 import {BusinessCardBack} from './BusinessCardBack';
 import {BusinessCardFront} from './BusinessCardFront';
 
 interface InteractiveCardStageProps {
-  data: BusinessCardData;
+  config: CardDesignConfig;
   palette: ColorPalette;
-  backVariant: CardBackVariant;
-  qrMode: QrPayloadMode;
+  dimension: CardDimensionSpec;
   activeSide: CardSide;
   onSideChange: (side: CardSide) => void;
   viewMode: StageViewMode;
@@ -26,14 +24,12 @@ interface InteractiveCardStageProps {
 }
 
 /**
- * Interactive 3D and side-by-side preview stage for the front and back
- * of the redesigned minimalist business card.
+ * Interactive 3D and side-by-side preview stage honoring the selected card dimensions.
  */
 export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
-  data,
+  config,
   palette,
-  backVariant,
-  qrMode,
+  dimension,
   activeSide,
   onSideChange,
   viewMode,
@@ -61,14 +57,15 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
     onSideChange(activeSide === 'front' ? 'back' : 'front');
   };
 
+  const isSquare = dimension.id === 'square-modern';
+
   return (
-    <div className="flex flex-col gap-5">
-      {/* Stage Toolbar */}
+    <div className="flex flex-col gap-4">
+      {/* Stage Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {/* View Mode Segmented Control */}
         <div
           role="group"
-          aria-label="Card preview layout"
+          aria-label="Card preview mode"
           className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#EAECEF] border border-[#DDE1E6]"
         >
           <button
@@ -95,7 +92,6 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
           </button>
         </div>
 
-        {/* Stage Action Controls */}
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -124,12 +120,16 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
         </div>
       </div>
 
-      {/* Card Display Canvas */}
-      <div className="rounded-2xl bg-[#EAECEF] border border-[#E0E4E8] p-6 sm:p-10 lg:p-12 flex items-center justify-center">
+      {/* Stage Surface */}
+      <div className="rounded-2xl bg-[#EAECEF] border border-[#E0E4E8] p-6 sm:p-10 flex items-center justify-center">
         {viewMode === 'flip' ? (
-          <div className="w-full max-w-[540px] flex flex-col items-center gap-4">
+          <div
+            className={`w-full flex flex-col items-center gap-4 ${
+              isSquare ? 'max-w-[380px]' : 'max-w-[540px]'
+            }`}
+          >
             <div
-              className="w-full card-perspective cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2F4F48] rounded-xl"
+              className="w-full card-perspective cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E2D2A] rounded-xl"
               onMouseMove={handleMouseMove}
               onMouseLeave={resetTilt}
               onClick={handleFlip}
@@ -141,10 +141,13 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
               }}
               role="button"
               tabIndex={0}
-              aria-label={`Business card ${activeSide} view. Activate to flip to ${activeSide === 'front' ? 'back' : 'front'}.`}
+              aria-label={`Business card ${activeSide} view. Activate to flip.`}
             >
               <motion.div
-                className="relative w-full aspect-[85/55] card-preserve-3d"
+                className="relative w-full card-preserve-3d"
+                style={{
+                  aspectRatio: `${dimension.widthMm} / ${dimension.heightMm}`,
+                }}
                 animate={{
                   rotateY: (activeSide === 'back' ? 180 : 0) + tilt.rotateY,
                   rotateX: tilt.rotateX,
@@ -155,29 +158,26 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
                     : {type: 'spring', stiffness: 220, damping: 24, mass: 0.9}
                 }
               >
-                {/* Front Face */}
                 <div className="absolute inset-0 card-backface-hidden rounded-xl overflow-hidden shadow-[0_20px_48px_-14px_rgba(18,24,28,0.18)] border border-black/8">
                   <BusinessCardFront
-                    data={data}
+                    config={config}
                     palette={palette}
+                    dimension={dimension}
                     showGuides={showGuides}
                   />
                 </div>
 
-                {/* Back Face */}
                 <div className="absolute inset-0 card-backface-hidden card-rotate-y-180 rounded-xl overflow-hidden shadow-[0_20px_48px_-14px_rgba(18,24,28,0.18)] border border-black/8">
                   <BusinessCardBack
-                    data={data}
+                    config={config}
                     palette={palette}
-                    backVariant={backVariant}
-                    qrMode={qrMode}
+                    dimension={dimension}
                     showGuides={showGuides}
                   />
                 </div>
               </motion.div>
             </div>
 
-            {/* Subtle Side Indicator */}
             <div className="flex items-center gap-3 text-xs text-[#5A626A]">
               <button
                 type="button"
@@ -200,11 +200,11 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
                     : 'hover:text-[#171A1D]'
                 }`}
               >
-                Back Face (QR)
+                Back Face
               </button>
               <span aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums text-[11px] text-[#6B747D]">
-                85 × 55 mm
+              <span className="font-mono tabular-nums text-[11px] text-[#5A626A]">
+                {dimension.label}
               </span>
             </div>
           </div>
@@ -213,28 +213,28 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
             <div className="flex flex-col gap-2.5">
               <div className="rounded-xl overflow-hidden shadow-[0_16px_38px_-12px_rgba(18,24,28,0.16)] border border-black/8">
                 <BusinessCardFront
-                  data={data}
+                  config={config}
                   palette={palette}
+                  dimension={dimension}
                   showGuides={showGuides}
                 />
               </div>
               <span className="text-xs font-medium text-[#5A626A]">
-                Front · Contact & Role Identity
+                Front · {dimension.label}
               </span>
             </div>
 
             <div className="flex flex-col gap-2.5">
               <div className="rounded-xl overflow-hidden shadow-[0_16px_38px_-12px_rgba(18,24,28,0.16)] border border-black/8">
                 <BusinessCardBack
-                  data={data}
+                  config={config}
                   palette={palette}
-                  backVariant={backVariant}
-                  qrMode={qrMode}
+                  dimension={dimension}
                   showGuides={showGuides}
                 />
               </div>
               <span className="text-xs font-medium text-[#5A626A]">
-                Back · Brand Mark & Scannable QR
+                Back · {config.includeQrOnBack ? 'Emblem & QR Code' : 'Minimalist Emblem'}
               </span>
             </div>
           </div>

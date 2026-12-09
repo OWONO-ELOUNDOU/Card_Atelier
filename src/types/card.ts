@@ -1,5 +1,5 @@
 /**
- * Domain types for the minimalist business card studio.
+ * Core domain types for the Business Card Creator & Redesign Studio.
  */
 
 export type CardSide = 'front' | 'back';
@@ -9,6 +9,30 @@ export type CardBackVariant = 'inverse' | 'tonal';
 export type QrPayloadMode = 'vcard' | 'website';
 
 export type StageViewMode = 'flip' | 'side-by-side';
+
+export type WorkspaceTab = 'studio' | 'redesign' | 'library' | 'print';
+
+export type CardLayoutId =
+  | 'minimal-split'
+  | 'architectural'
+  | 'centered-editorial'
+  | 'executive-column';
+
+export type BrandEmblemId = 'aperture' | 'prism' | 'monolith' | 'lattice';
+
+export type FontPairingId = 'jakarta-dm' | 'outfit-jakarta' | 'cormorant-dm';
+
+export type PrintSheetMode = 'pair' | 'multi-up';
+
+export interface CardDimensionSpec {
+  id: string;
+  label: string;
+  region: string;
+  widthMm: number;
+  heightMm: number;
+  bleedMm: number;
+  description: string;
+}
 
 export interface BusinessCardData {
   fullName: string;
@@ -26,28 +50,44 @@ export interface ColorPalette {
   id: string;
   name: string;
   description: string;
-  /** Primary ink / deep structural color */
   primary: string;
-  /** Secondary harmonious accent color */
   secondary: string;
-  /** Muted supporting text color on light surfaces */
   mutedText: string;
-  /** Subtle gradient start stop for front card canvas */
   gradientStart: string;
-  /** Subtle gradient end stop for front card canvas */
   gradientEnd: string;
-  /** Hairline divider and subtle border color */
   borderColor: string;
-  /** Back surface subtle gradient start (inverse mode) */
   backGradientStart: string;
-  /** Back surface subtle gradient end (inverse mode) */
   backGradientEnd: string;
-  /** Text color on inverse back surface */
   backText: string;
-  /** Secondary muted text color on inverse back surface */
   backMutedText: string;
-  /** Contrast ratio summary for design specification sheet */
   contrastRatio: string;
-  /** Indicates whether the front surface is dark-toned */
   isDarkFront?: boolean;
+}
+
+export interface CardDesignConfig {
+  id: string;
+  title: string;
+  updatedAt: string;
+  data: BusinessCardData;
+  paletteId: string;
+  customPalette?: ColorPalette;
+  useCustomPalette: boolean;
+  dimensionId: string;
+  layoutId: CardLayoutId;
+  fontPairingId: FontPairingId;
+  emblemId: BrandEmblemId;
+  customLogoDataUrl?: string;
+  backVariant: CardBackVariant;
+  includeQrOnBack: boolean;
+  qrMode: QrPayloadMode;
+  subtleGradient: boolean;
+}
+
+export interface UploadedCardAnalysis {
+  imageDataUrl: string;
+  fileName: string;
+  width: number;
+  height: number;
+  extractedHexes: string[];
+  suggestedPalette: ColorPalette;
 }

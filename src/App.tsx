@@ -7,161 +7,190 @@ import React, {useEffect, useMemo, useState} from 'react';
 import {Printer} from 'lucide-react';
 import {BusinessCardBack} from './components/BusinessCardBack';
 import {BusinessCardFront} from './components/BusinessCardFront';
-import {ComparisonSection} from './components/ComparisonSection';
+import {CardLibraryView} from './components/CardLibraryView';
 import {CustomizerPanel} from './components/CustomizerPanel';
 import {InteractiveCardStage} from './components/InteractiveCardStage';
-import {SpecificationsSection} from './components/SpecificationsSection';
-import {CURATED_PALETTES, DEFAULT_CARD_DATA} from './data/palettes';
+import {PrintSheetView} from './components/PrintSheetView';
+import {UploadRedesignView} from './components/UploadRedesignView';
+import {
+  CARD_DIMENSIONS,
+  CURATED_PALETTES,
+  DEFAULT_CARD_DATA,
+  STARTER_PRESETS,
+} from './data/palettes';
 import type {
   BusinessCardData,
-  CardBackVariant,
+  CardDesignConfig,
   CardSide,
-  QrPayloadMode,
+  ColorPalette,
+  PrintSheetMode,
   StageViewMode,
+  UploadedCardAnalysis,
+  WorkspaceTab,
 } from './types/card';
-import {sanitizeFilename, sanitizeText} from './utils/sanitization';
+import {downloadSvgAsHighResPng} from './utils/pngExport';
+import {sanitizeFilename} from './utils/sanitization';
 import {generateBackCardSvg, generateFrontCardSvg} from './utils/svgExport';
-import {buildVCardPayload, downloadTextFile, getQrPayload} from './utils/vcard';
+import {buildVCardPayload, downloadTextFile} from './utils/vcard';
 
-const STORAGE_KEY = 'card_atelier_state_v1';
+const LIBRARY_STORAGE_KEY = 'card_atelier_library_v2';
 
-interface PersistedState {
-  data: BusinessCardData;
-  paletteId: string;
-  backVariant: CardBackVariant;
-  qrMode: QrPayloadMode;
+interface PersistedLibrary {
+  cards: CardDesignConfig[];
+  activeCardId: string;
 }
 
-/**
- * Safely hydrates persisted card customizations from localStorage.
- */
-function loadPersistedState(): PersistedState {
+function createCardId(): string {
+  return `card-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function loadLibraryState(): PersistedLibrary {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(LIBRARY_STORAGE_KEY);
     if (!raw) {
       return {
-        data: DEFAULT_CARD_DATA,
-        paletteId: CURATED_PALETTES[0].id,
-        backVariant: 'inverse',
-        qrMode: 'vcard',
+        cards: [STARTER_PRESETS[0]],
+        activeCardId: STARTER_PRESETS[0].id,
       };
     }
-
-    const parsed = JSON.parse(raw) as Partial<PersistedState>;
-    const validPalette = CURATED_PALETTES.some(
-      (p) => p.id === parsed.paletteId,
-    )
-      ? (parsed.paletteId as string)
-      : CURATED_PALETTES[0].id;
-
-    const mergedData: BusinessCardData = {
-      fullName: sanitizeText(
-        parsed.data?.fullName ?? DEFAULT_CARD_DATA.fullName,
-        60,
-      ),
-      primaryRole: sanitizeText(
-        parsed.data?.primaryRole ?? DEFAULT_CARD_DATA.primaryRole,
-        60,
-      ),
-      secondaryRole: sanitizeText(
-        parsed.data?.secondaryRole ?? DEFAULT_CARD_DATA.secondaryRole,
-        60,
-      ),
-      companyName: sanitizeText(
-        parsed.data?.companyName ?? DEFAULT_CARD_DATA.companyName,
-        50,
-      ),
-      companyTagline: sanitizeText(
-        parsed.data?.companyTagline ?? DEFAULT_CARD_DATA.companyTagline,
-        70,
-      ),
-      phone: sanitizeText(parsed.data?.phone ?? DEFAULT_CARD_DATA.phone, 50),
-      email: sanitizeText(parsed.data?.email ?? DEFAULT_CARD_DATA.email, 80),
-      location: sanitizeText(
-        parsed.data?.location ?? DEFAULT_CARD_DATA.location,
-        60,
-      ),
-      website: sanitizeText(
-        parsed.data?.website ?? DEFAULT_CARD_DATA.website,
-        80,
-      ),
-    };
-
-    return {
-      data: mergedData,
-      paletteId: validPalette,
-      backVariant: parsed.backVariant === 'tonal' ? 'tonal' : 'inverse',
-      qrMode: parsed.qrMode === 'website' ? 'website' : 'vcard',
-    };
+    const parsed = JSON.parse(raw) as Partial<PersistedLibrary>;
+    if (Array.isArray(parsed.cards) && parsed.cards.length > 0) {
+      const validActive = parsed.cards.some((c) => c.id === parsed.activeCardId)
+        ? (parsed.activeCardId as string)
+        : parsed.cards[0].id;
+      return {
+        cards: parsed.cards,
+        activeCardId: validActive,
+      };
+    }
   } catch {
-    return {
-      data: DEFAULT_CARD_DATA,
-      paletteId: CURATED_PALETTES[0].id,
-      backVariant: 'inverse',
-      qrMode: 'vcard',
-    };
+    // Fallback to initial preset on malformed storage
   }
+  return {
+    cards: [STARTER_PRESETS[0]],
+    activeCardId: STARTER_PRESETS[0].id,
+  };
 }
 
 export default function App() {
-  const initialState = useMemo(() => loadPersistedState(), []);
+  const initialLibrary = useMemo(() => loadLibraryState(), []);
 
-  const [cardData, setCardData] = useState<BusinessCardData>(initialState.data);
-  const [paletteId, setPaletteId] = useState<string>(initialState.paletteId);
-  const [backVariant, setBackVariant] = useState<CardBackVariant>(
-    initialState.backVariant,
+  const [cards, setCards] = useState<CardDesignConfig[]>(initialLibrary.cards);
+  const [activeCardId, setActiveCardId] = useState<string>(
+    initialLibrary.activeCardId,
   );
-  const [qrMode, setQrMode] = useState<QrPayloadMode>(initialState.qrMode);
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('studio');
   const [activeSide, setActiveSide] = useState<CardSide>('front');
   const [viewMode, setViewMode] = useState<StageViewMode>('flip');
   const [showGuides, setShowGuides] = useState<boolean>(false);
+  const [printMode, setPrintMode] = useState<PrintSheetMode>('pair');
+  const [showCropMarks, setShowCropMarks] = useState<boolean>(true);
+  const [uploadedAnalysis, setUploadedAnalysis] =
+    useState<UploadedCardAnalysis | null>(null);
+  const [isExportingPng, setIsExportingPng] = useState(false);
 
-  const activePalette = useMemo(
-    () =>
-      CURATED_PALETTES.find((item) => item.id === paletteId) ??
-      CURATED_PALETTES[0],
-    [paletteId],
+  const activeConfig = useMemo(
+    () => cards.find((c) => c.id === activeCardId) ?? cards[0],
+    [cards, activeCardId],
   );
 
-  const qrPayloadPreview = useMemo(
-    () => getQrPayload(cardData, qrMode),
-    [cardData, qrMode],
+  const activePalette = useMemo(() => {
+    if (activeConfig.useCustomPalette && activeConfig.customPalette) {
+      return activeConfig.customPalette;
+    }
+    return (
+      CURATED_PALETTES.find((item) => item.id === activeConfig.paletteId) ??
+      CURATED_PALETTES[0]
+    );
+  }, [activeConfig]);
+
+  const activeDimension = useMemo(
+    () =>
+      CARD_DIMENSIONS.find((d) => d.id === activeConfig.dimensionId) ??
+      CARD_DIMENSIONS[0],
+    [activeConfig.dimensionId],
   );
 
   useEffect(() => {
     try {
-      const payload: PersistedState = {
-        data: cardData,
-        paletteId,
-        backVariant,
-        qrMode,
-      };
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      const payload: PersistedLibrary = {cards, activeCardId};
+      window.localStorage.setItem(LIBRARY_STORAGE_KEY, JSON.stringify(payload));
     } catch {
-      // Ignore storage quota or privacy-mode errors gracefully
+      // Ignore storage quota errors cleanly
     }
-  }, [cardData, paletteId, backVariant, qrMode]);
+  }, [cards, activeCardId]);
+
+  const updateActiveCard = (
+    updater: (prev: CardDesignConfig) => CardDesignConfig,
+  ) => {
+    setCards((prevCards) =>
+      prevCards.map((card) =>
+        card.id === activeConfig.id ? updater(card) : card,
+      ),
+    );
+  };
 
   const handleExportFrontSvg = () => {
-    const svgContent = generateFrontCardSvg(cardData, activePalette);
-    const slug = sanitizeFilename(cardData.fullName);
-    downloadTextFile(svgContent, `${slug}-card-front.svg`, 'image/svg+xml');
+    const svg = generateFrontCardSvg(
+      activeConfig,
+      activePalette,
+      activeDimension,
+    );
+    const slug = sanitizeFilename(activeConfig.data.fullName);
+    downloadTextFile(svg, `${slug}-front-${activeDimension.id}.svg`, 'image/svg+xml');
   };
 
   const handleExportBackSvg = () => {
-    const svgContent = generateBackCardSvg(
-      cardData,
+    const svg = generateBackCardSvg(
+      activeConfig,
       activePalette,
-      backVariant,
-      qrMode,
+      activeDimension,
     );
-    const slug = sanitizeFilename(cardData.fullName);
-    downloadTextFile(svgContent, `${slug}-card-back.svg`, 'image/svg+xml');
+    const slug = sanitizeFilename(activeConfig.data.fullName);
+    downloadTextFile(svg, `${slug}-back-${activeDimension.id}.svg`, 'image/svg+xml');
+  };
+
+  const handleExportFrontPng = async () => {
+    setIsExportingPng(true);
+    try {
+      const svg = generateFrontCardSvg(
+        activeConfig,
+        activePalette,
+        activeDimension,
+      );
+      const slug = sanitizeFilename(activeConfig.data.fullName);
+      await downloadSvgAsHighResPng(
+        svg,
+        activeDimension,
+        `${slug}-front-300dpi.png`,
+      );
+    } finally {
+      setIsExportingPng(false);
+    }
+  };
+
+  const handleExportBackPng = async () => {
+    setIsExportingPng(true);
+    try {
+      const svg = generateBackCardSvg(
+        activeConfig,
+        activePalette,
+        activeDimension,
+      );
+      const slug = sanitizeFilename(activeConfig.data.fullName);
+      await downloadSvgAsHighResPng(
+        svg,
+        activeDimension,
+        `${slug}-back-300dpi.png`,
+      );
+    } finally {
+      setIsExportingPng(false);
+    }
   };
 
   const handleDownloadVCard = () => {
-    const vcard = buildVCardPayload(cardData);
-    const slug = sanitizeFilename(cardData.fullName);
+    const vcard = buildVCardPayload(activeConfig.data);
+    const slug = sanitizeFilename(activeConfig.data.fullName);
     downloadTextFile(vcard, `${slug}.vcf`, 'text/vcard;charset=utf-8');
   };
 
@@ -169,53 +198,138 @@ export default function App() {
     window.print();
   };
 
-  const handleReset = () => {
-    setCardData(DEFAULT_CARD_DATA);
-    setPaletteId(CURATED_PALETTES[0].id);
-    setBackVariant('inverse');
-    setQrMode('vcard');
+  const handleCreateBlankCard = () => {
+    const newId = createCardId();
+    const blank: CardDesignConfig = {
+      ...STARTER_PRESETS[0],
+      id: newId,
+      title: 'New Business Card',
+      updatedAt: new Date().toISOString(),
+      data: {
+        fullName: 'Alex Rivera',
+        primaryRole: 'Product Designer',
+        secondaryRole: 'Brand Strategy',
+        companyName: 'Meridian Studio',
+        companyTagline: 'Design & Engineering',
+        phone: '+1 555 234 5678',
+        email: 'alex@meridian.studio',
+        location: 'Montreal, Canada',
+        website: 'www.meridian.studio',
+      },
+    };
+    setCards((prev) => [blank, ...prev]);
+    setActiveCardId(newId);
+    setWorkspaceTab('studio');
   };
+
+  const handleDuplicateCard = (id: string) => {
+    const source = cards.find((c) => c.id === id);
+    if (!source) return;
+    const copyId = createCardId();
+    const cloned: CardDesignConfig = {
+      ...source,
+      id: copyId,
+      updatedAt: new Date().toISOString(),
+      data: {
+        ...source.data,
+        fullName: `${source.data.fullName} (Copy)`,
+      },
+    };
+    setCards((prev) => [cloned, ...prev]);
+    setActiveCardId(copyId);
+  };
+
+  const handleDeleteCard = (id: string) => {
+    if (cards.length <= 1) return;
+    const remaining = cards.filter((c) => c.id !== id);
+    setCards(remaining);
+    if (activeCardId === id) {
+      setActiveCardId(remaining[0].id);
+    }
+  };
+
+  const handleLoadTemplate = (preset: CardDesignConfig) => {
+    const newId = createCardId();
+    const created: CardDesignConfig = {
+      ...preset,
+      id: newId,
+      updatedAt: new Date().toISOString(),
+    };
+    setCards((prev) => [created, ...prev]);
+    setActiveCardId(newId);
+    setWorkspaceTab('studio');
+  };
+
+  const handleApplyRedesignedPalette = (
+    nextPalette: ColorPalette,
+    useCustom: boolean,
+  ) => {
+    updateActiveCard((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      useCustomPalette: useCustom,
+      paletteId: useCustom ? prev.paletteId : nextPalette.id,
+      customPalette: useCustom ? nextPalette : prev.customPalette,
+    }));
+  };
+
+  const handleUpdateDataFromUpload = (nextData: BusinessCardData) => {
+    updateActiveCard((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      data: nextData,
+    }));
+  };
+
+  const handleResetCurrent = () => {
+    updateActiveCard((prev) => ({
+      ...STARTER_PRESETS[0],
+      id: prev.id,
+      updatedAt: new Date().toISOString(),
+      data: DEFAULT_CARD_DATA,
+    }));
+  };
+
+  const multiUpCount = activeDimension.id === 'square-modern' ? 6 : 8;
 
   return (
     <div className="min-h-screen bg-[#F6F7F8] text-[#171A1D]">
-      {/* Top Navigation Bar (Strict 3-Zone Contract) */}
+      {/* Strict 3-Zone Top Navigation Bar */}
       <header className="no-print sticky top-0 z-30 bg-[#F6F7F8]/95 backdrop-blur-sm border-b border-[#E2E6EA]">
-        <div className="max-w-[1320px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
-          <a
-            href="#preview"
-            className="font-display text-lg font-semibold tracking-tight text-[#171A1D] whitespace-nowrap shrink-0"
+        <div className="max-w-[1340px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
+          <button
+            type="button"
+            onClick={() => setWorkspaceTab('studio')}
+            className="font-display text-lg font-semibold tracking-tight text-[#171A1D] whitespace-nowrap shrink-0 cursor-pointer"
           >
             Card Atelier
-          </a>
+          </button>
 
           <nav
-            aria-label="Primary sections"
-            className="hidden md:flex items-center gap-7 text-sm font-medium text-[#5A626A]"
+            aria-label="Workspace sections"
+            className="hidden md:flex items-center gap-7 text-sm font-medium"
           >
-            <a
-              href="#preview"
-              className="hover:text-[#171A1D] transition-colors whitespace-nowrap shrink-0"
-            >
-              Preview
-            </a>
-            <a
-              href="#customize"
-              className="hover:text-[#171A1D] transition-colors whitespace-nowrap shrink-0"
-            >
-              Customize
-            </a>
-            <a
-              href="#comparison"
-              className="hover:text-[#171A1D] transition-colors whitespace-nowrap shrink-0"
-            >
-              Comparison
-            </a>
-            <a
-              href="#specs"
-              className="hover:text-[#171A1D] transition-colors whitespace-nowrap shrink-0"
-            >
-              Specifications
-            </a>
+            {(
+              [
+                {id: 'studio', label: 'Design Studio'},
+                {id: 'redesign', label: 'Upload & Redesign'},
+                {id: 'library', label: 'Saved Cards'},
+                {id: 'print', label: 'Print & Export'},
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setWorkspaceTab(item.id)}
+                className={`whitespace-nowrap shrink-0 transition-colors cursor-pointer py-1 border-b-2 ${
+                  workspaceTab === item.id
+                    ? 'text-[#171A1D] border-[#1E2D2A]'
+                    : 'text-[#5A626A] border-transparent hover:text-[#171A1D]'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
           </nav>
 
           <button
@@ -227,121 +341,271 @@ export default function App() {
             <span>Print Card</span>
           </button>
         </div>
+
+        {/* Mobile Compact Tab Bar */}
+        <div className="md:hidden border-t border-[#E2E6EA] px-4 py-2 flex items-center gap-2 overflow-x-auto">
+          {(
+            [
+              {id: 'studio', label: 'Studio'},
+              {id: 'redesign', label: 'Redesign'},
+              {id: 'library', label: 'Saved'},
+              {id: 'print', label: 'Print'},
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setWorkspaceTab(item.id)}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                workspaceTab === item.id
+                  ? 'bg-[#1E2D2A] text-white'
+                  : 'text-[#5A626A]'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
       </header>
 
-      {/* Main Studio Workspace */}
-      <main className="no-print max-w-[1320px] mx-auto px-6 py-10 flex flex-col gap-16">
-        {/* Hero / Interactive Card Stage + Customizer */}
-        <section id="preview" className="flex flex-col gap-8">
-          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-            <div className="max-w-2xl">
-              <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight text-[#171A1D] [text-wrap:balance]">
-                Minimalist Executive Business Card Redesign
-              </h1>
-              <p className="mt-2.5 text-sm sm:text-base text-[#5A626A] leading-relaxed">
-                Front-and-back identity system featuring calm harmonious contrast, a bespoke geometric emblem, vector contact icons, and a scannable vCard QR code.
-              </p>
-            </div>
-            <div className="flex items-center gap-2 text-xs text-[#5A626A] whitespace-nowrap">
-              <span>{activePalette.name}</span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums">85 × 55 mm</span>
-              <span aria-hidden="true">·</span>
-              <span>Vector SVG</span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-            <div className="lg:col-span-7 xl:col-span-8">
-              <InteractiveCardStage
-                data={cardData}
-                palette={activePalette}
-                backVariant={backVariant}
-                qrMode={qrMode}
-                activeSide={activeSide}
-                onSideChange={setActiveSide}
-                viewMode={viewMode}
-                onViewModeChange={setViewMode}
-                showGuides={showGuides}
-                onToggleGuides={() => setShowGuides((prev) => !prev)}
-              />
+      {/* Main Workspace */}
+      <main className="no-print max-w-[1340px] mx-auto px-6 py-8">
+        {workspaceTab === 'studio' && (
+          <section className="flex flex-col gap-6">
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+              <div>
+                <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#171A1D] [text-wrap:balance]">
+                  {activeConfig.data.fullName || 'Business Card Studio'}
+                </h1>
+                <p className="mt-1 text-sm text-[#5A626A]">
+                  Create, customize, and export print-ready business cards with live vCard QR codes.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 text-xs text-[#5A626A] whitespace-nowrap">
+                <span>{activePalette.name}</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono tabular-nums">
+                  {activeDimension.label}
+                </span>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceTab('redesign')}
+                  className="font-medium text-[#1E2D2A] hover:underline cursor-pointer"
+                >
+                  Upload Existing Card
+                </button>
+              </div>
             </div>
 
-            <div className="lg:col-span-5 xl:col-span-4">
-              <CustomizerPanel
-                data={cardData}
-                onDataChange={setCardData}
-                palettes={CURATED_PALETTES}
-                selectedPaletteId={paletteId}
-                onPaletteChange={setPaletteId}
-                backVariant={backVariant}
-                onBackVariantChange={setBackVariant}
-                qrMode={qrMode}
-                onQrModeChange={setQrMode}
-                onExportFrontSvg={handleExportFrontSvg}
-                onExportBackSvg={handleExportBackSvg}
-                onDownloadVCard={handleDownloadVCard}
-                onPrint={handlePrint}
-                onReset={handleReset}
-              />
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+              <div className="lg:col-span-7 xl:col-span-8">
+                <InteractiveCardStage
+                  config={activeConfig}
+                  palette={activePalette}
+                  dimension={activeDimension}
+                  activeSide={activeSide}
+                  onSideChange={setActiveSide}
+                  viewMode={viewMode}
+                  onViewModeChange={setViewMode}
+                  showGuides={showGuides}
+                  onToggleGuides={() => setShowGuides((prev) => !prev)}
+                />
+              </div>
+
+              <div className="lg:col-span-5 xl:col-span-4">
+                <CustomizerPanel
+                  config={activeConfig}
+                  activePalette={activePalette}
+                  activeDimension={activeDimension}
+                  onUpdateConfig={updateActiveCard}
+                  onExportFrontSvg={handleExportFrontSvg}
+                  onExportBackSvg={handleExportBackSvg}
+                  onExportFrontPng={handleExportFrontPng}
+                  onExportBackPng={handleExportBackPng}
+                  onDownloadVCard={handleDownloadVCard}
+                  onOpenPrintTab={() => setWorkspaceTab('print')}
+                  onResetCurrent={handleResetCurrent}
+                  isExportingPng={isExportingPng}
+                />
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
+        )}
 
-        {/* Before & After Comparison */}
-        <ComparisonSection data={cardData} palette={activePalette} />
+        {workspaceTab === 'redesign' && (
+          <UploadRedesignView
+            config={activeConfig}
+            palette={activePalette}
+            dimension={activeDimension}
+            uploadedAnalysis={uploadedAnalysis}
+            onAnalysisReady={setUploadedAnalysis}
+            onApplyPalette={handleApplyRedesignedPalette}
+            onUpdateData={handleUpdateDataFromUpload}
+            onOpenStudio={() => setWorkspaceTab('studio')}
+          />
+        )}
 
-        {/* Specifications & Live QR Payload */}
-        <SpecificationsSection
-          palette={activePalette}
-          qrMode={qrMode}
-          qrPayloadPreview={qrPayloadPreview}
-        />
+        {workspaceTab === 'library' && (
+          <CardLibraryView
+            cards={cards}
+            activeCardId={activeConfig.id}
+            onSelectCard={(id) => {
+              setActiveCardId(id);
+              setWorkspaceTab('studio');
+            }}
+            onCreateBlankCard={handleCreateBlankCard}
+            onDuplicateCard={handleDuplicateCard}
+            onDeleteCard={handleDeleteCard}
+            onLoadTemplate={handleLoadTemplate}
+          />
+        )}
+
+        {workspaceTab === 'print' && (
+          <PrintSheetView
+            config={activeConfig}
+            palette={activePalette}
+            dimension={activeDimension}
+            printMode={printMode}
+            onPrintModeChange={setPrintMode}
+            showCropMarks={showCropMarks}
+            onToggleCropMarks={() => setShowCropMarks((prev) => !prev)}
+            onSelectDimension={(dimensionId) =>
+              updateActiveCard((prev) => ({...prev, dimensionId}))
+            }
+            onExportFrontSvg={handleExportFrontSvg}
+            onExportBackSvg={handleExportBackSvg}
+            onExportFrontPng={handleExportFrontPng}
+            onExportBackPng={handleExportBackPng}
+            onPrint={handlePrint}
+          />
+        )}
       </main>
 
       {/* Quiet Footer */}
-      <footer className="no-print border-t border-[#E2E6EA] mt-10">
-        <div className="max-w-[1320px] mx-auto px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#5A626A]">
-          <span>{cardData.companyName} · Business Card Specification</span>
+      <footer className="no-print border-t border-[#E2E6EA] mt-12">
+        <div className="max-w-[1340px] mx-auto px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#5A626A]">
+          <span>
+            Card Atelier · {cards.length} Saved{' '}
+            {cards.length === 1 ? 'Card' : 'Cards'} · {activeDimension.label}
+          </span>
           <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={handleExportFrontPng}
+              className="hover:text-[#171A1D] transition-colors cursor-pointer"
+            >
+              Front 300 DPI PNG
+            </button>
             <button
               type="button"
               onClick={handleExportFrontSvg}
               className="hover:text-[#171A1D] transition-colors cursor-pointer"
             >
-              Download Front SVG
-            </button>
-            <button
-              type="button"
-              onClick={handleExportBackSvg}
-              className="hover:text-[#171A1D] transition-colors cursor-pointer"
-            >
-              Download Back SVG
+              Front Vector SVG
             </button>
             <button
               type="button"
               onClick={handleDownloadVCard}
               className="hover:text-[#171A1D] transition-colors cursor-pointer"
             >
-              Download vCard
+              Export vCard
             </button>
           </div>
         </div>
       </footer>
 
-      {/* Dedicated Hidden Print Sheet (Rendered Only During Print / Save PDF) */}
+      {/* Exact Physical Millimeter Print Sheet (Rendered Only During window.print) */}
       <div className="hidden print-only-sheet" aria-hidden="true">
-        <div className="print-card-frame border border-[#D4D8DD] overflow-hidden">
-          <BusinessCardFront data={cardData} palette={activePalette} />
-        </div>
-        <div className="print-card-frame border border-[#D4D8DD] overflow-hidden">
-          <BusinessCardBack
-            data={cardData}
-            palette={activePalette}
-            backVariant={backVariant}
-            qrMode={qrMode}
-          />
-        </div>
+        {printMode === 'pair' ? (
+          <div className="flex flex-col items-center gap-[12mm] pt-[12mm]">
+            <div
+              style={{
+                width: `${activeDimension.widthMm}mm`,
+                height: `${activeDimension.heightMm}mm`,
+              }}
+              className={
+                showCropMarks
+                  ? 'outline outline-1 outline-dashed outline-[#9CA3AF]'
+                  : ''
+              }
+            >
+              <BusinessCardFront
+                config={activeConfig}
+                palette={activePalette}
+                dimension={activeDimension}
+              />
+            </div>
+
+            <div
+              style={{
+                width: `${activeDimension.widthMm}mm`,
+                height: `${activeDimension.heightMm}mm`,
+              }}
+              className={
+                showCropMarks
+                  ? 'outline outline-1 outline-dashed outline-[#9CA3AF]'
+                  : ''
+              }
+            >
+              <BusinessCardBack
+                config={activeConfig}
+                palette={activePalette}
+                dimension={activeDimension}
+              />
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* Page 1: Multi-Up Front Cards */}
+            <div className="grid grid-cols-2 gap-[6mm] justify-items-center pt-[6mm]">
+              {Array.from({length: multiUpCount}).map((_, idx) => (
+                <div
+                  key={`front-${idx}`}
+                  style={{
+                    width: `${activeDimension.widthMm}mm`,
+                    height: `${activeDimension.heightMm}mm`,
+                  }}
+                  className={
+                    showCropMarks
+                      ? 'outline outline-1 outline-dashed outline-[#9CA3AF]'
+                      : ''
+                  }
+                >
+                  <BusinessCardFront
+                    config={activeConfig}
+                    palette={activePalette}
+                    dimension={activeDimension}
+                  />
+                </div>
+              ))}
+            </div>
+
+            {/* Page 2: Multi-Up Back Cards */}
+            <div className="print-page-break grid grid-cols-2 gap-[6mm] justify-items-center pt-[6mm]">
+              {Array.from({length: multiUpCount}).map((_, idx) => (
+                <div
+                  key={`back-${idx}`}
+                  style={{
+                    width: `${activeDimension.widthMm}mm`,
+                    height: `${activeDimension.heightMm}mm`,
+                  }}
+                  className={
+                    showCropMarks
+                      ? 'outline outline-1 outline-dashed outline-[#9CA3AF]'
+                      : ''
+                  }
+                >
+                  <BusinessCardBack
+                    config={activeConfig}
+                    palette={activePalette}
+                    dimension={activeDimension}
+                  />
+                </div>
+              ))}
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

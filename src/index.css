@@ -4,6 +4,8 @@
   --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-outfit: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-serif-editorial: "Cormorant Garamond", ui-serif, Georgia, serif;
 }
 
 @layer base {
@@ -41,12 +43,19 @@
   }
 }
 
-/* Print-ready ISO 85mm x 55mm layout */
+/* Exact millimeter physical printing styles */
 @media print {
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+
   body {
     background: #ffffff !important;
     margin: 0 !important;
     padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   .no-print {
@@ -54,18 +63,12 @@
   }
 
   .print-only-sheet {
-    display: flex !important;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 12mm;
-    padding: 15mm 0;
+    display: block !important;
+    width: 100%;
   }
 
-  .print-card-frame {
-    width: 85mm !important;
-    height: 55mm !important;
-    box-shadow: none !important;
-    page-break-inside: avoid;
+  .print-page-break {
+    page-break-before: always;
+    break-before: page;
   }
 }

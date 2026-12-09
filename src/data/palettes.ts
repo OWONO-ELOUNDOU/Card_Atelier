@@ -1,10 +1,108 @@
-import type {BusinessCardData, ColorPalette} from '../types/card';
+import type {
+  BusinessCardData,
+  CardDesignConfig,
+  CardDimensionSpec,
+  CardLayoutId,
+  ColorPalette,
+  FontPairingId,
+} from '../types/card';
 
-/**
- * Default redesigned business card identity for Hermann Owono.
- * Replaces the original company name, logo, and saturated colors
- * with a calm, modern engineering & commercial consultancy identity.
- */
+export const CARD_DIMENSIONS: CardDimensionSpec[] = [
+  {
+    id: 'eu-standard',
+    label: '85 × 55 mm',
+    region: 'Europe / ISO Standard',
+    widthMm: 85,
+    heightMm: 55,
+    bleedMm: 3,
+    description: 'Standard European and international banking-card format.',
+  },
+  {
+    id: 'us-standard',
+    label: '88.9 × 50.8 mm',
+    region: 'US & Canada (3.5 × 2 in)',
+    widthMm: 88.9,
+    heightMm: 50.8,
+    bleedMm: 3,
+    description: 'Classic North American wide horizontal proportion.',
+  },
+  {
+    id: 'jp-standard',
+    label: '91 × 55 mm',
+    region: 'Japan (Meishi)',
+    widthMm: 91,
+    heightMm: 55,
+    bleedMm: 3,
+    description: 'Japanese executive Meishi dimension with generous horizontal width.',
+  },
+  {
+    id: 'square-modern',
+    label: '65 × 65 mm',
+    region: 'Square Studio',
+    widthMm: 65,
+    heightMm: 65,
+    bleedMm: 3,
+    description: 'Compact square format favored by creative studios and boutiques.',
+  },
+];
+
+export const CARD_LAYOUTS: {
+  id: CardLayoutId;
+  name: string;
+  description: string;
+}[] = [
+  {
+    id: 'minimal-split',
+    name: 'Minimalist Split',
+    description: 'Identity top-left, emblem top-right, hairline rule, 2×2 contact grid.',
+  },
+  {
+    id: 'architectural',
+    name: 'Architectural Asymmetric',
+    description: 'Top brand mark, expansive open canvas, structured lower two-column split.',
+  },
+  {
+    id: 'centered-editorial',
+    name: 'Centered Editorial',
+    description: 'Symmetrical monogram header, centered name & role, bottom contact row.',
+  },
+  {
+    id: 'executive-column',
+    name: 'Executive Two-Column',
+    description: 'Left identity & brand column separated vertically from contact details.',
+  },
+];
+
+export const FONT_PAIRINGS: {
+  id: FontPairingId;
+  name: string;
+  displayFamily: string;
+  bodyFamily: string;
+  sampleLabel: string;
+}[] = [
+  {
+    id: 'jakarta-dm',
+    name: 'Plus Jakarta + DM Sans',
+    displayFamily: '"Plus Jakarta Sans", sans-serif',
+    bodyFamily: '"DM Sans", sans-serif',
+    sampleLabel: 'Modern Geometric',
+  },
+  {
+    id: 'outfit-jakarta',
+    name: 'Outfit + Plus Jakarta',
+    displayFamily: '"Outfit", sans-serif',
+    bodyFamily: '"Plus Jakarta Sans", sans-serif',
+    sampleLabel: 'Technical Clean',
+  },
+  {
+    id: 'cormorant-dm',
+    name: 'Cormorant + DM Sans',
+    displayFamily: '"Cormorant Garamond", Georgia, serif',
+    bodyFamily: '"DM Sans", sans-serif',
+    sampleLabel: 'Editorial Serif',
+  },
+];
+
 export const DEFAULT_CARD_DATA: BusinessCardData = {
   fullName: 'Hermann Owono',
   primaryRole: 'Software Developer',
@@ -17,10 +115,6 @@ export const DEFAULT_CARD_DATA: BusinessCardData = {
   website: 'www.korsa-systems.com',
 };
 
-/**
- * Curated soft and harmonious color palettes designed for print legibility
- * and gentle tonal gradient transitions.
- */
 export const CURATED_PALETTES: ColorPalette[] = [
   {
     id: 'slate-sage',
@@ -71,6 +165,22 @@ export const CURATED_PALETTES: ColorPalette[] = [
     contrastRatio: '13.1:1',
   },
   {
+    id: 'olive-alabaster',
+    name: 'Olive & Alabaster',
+    description: 'Deep olive charcoal with muted moss accent on natural cotton paper.',
+    primary: '#232820',
+    secondary: '#6B7A5E',
+    mutedText: '#555E4E',
+    gradientStart: '#FDFDFB',
+    gradientEnd: '#EFF1EC',
+    borderColor: '#DCE0D6',
+    backGradientStart: '#232820',
+    backGradientEnd: '#30382C',
+    backText: '#F7F8F5',
+    backMutedText: '#BAC3B2',
+    contrastRatio: '13.6:1',
+  },
+  {
     id: 'graphite-glacier',
     name: 'Graphite & Glacier',
     description: 'Matte slate charcoal stock with soft ivory and muted steel blue.',
@@ -86,5 +196,102 @@ export const CURATED_PALETTES: ColorPalette[] = [
     backMutedText: '#536572',
     contrastRatio: '12.5:1',
     isDarkFront: true,
+  },
+];
+
+export const STARTER_PRESETS: CardDesignConfig[] = [
+  {
+    id: 'preset-hermann-owono',
+    title: 'Hermann Owono · Korsa Systems',
+    updatedAt: '2026-12-09T10:00:00Z',
+    data: DEFAULT_CARD_DATA,
+    paletteId: 'slate-sage',
+    useCustomPalette: false,
+    dimensionId: 'eu-standard',
+    layoutId: 'minimal-split',
+    fontPairingId: 'jakarta-dm',
+    emblemId: 'aperture',
+    backVariant: 'inverse',
+    includeQrOnBack: true,
+    qrMode: 'vcard',
+    subtleGradient: true,
+  },
+  {
+    id: 'preset-studio-architect',
+    title: 'Claire Moreau · Atelier Nord',
+    updatedAt: '2026-12-09T10:00:00Z',
+    data: {
+      fullName: 'Claire Moreau',
+      primaryRole: 'Principal Architect',
+      secondaryRole: 'Urban Spatial Design',
+      companyName: 'Atelier Nord',
+      companyTagline: 'Architecture & Interiors',
+      phone: '+33 1 42 68 55 10',
+      email: 'claire@atelier-nord.fr',
+      location: 'Lyon, France',
+      website: 'www.atelier-nord.fr',
+    },
+    paletteId: 'midnight-sand',
+    useCustomPalette: false,
+    dimensionId: 'eu-standard',
+    layoutId: 'architectural',
+    fontPairingId: 'cormorant-dm',
+    emblemId: 'monolith',
+    backVariant: 'inverse',
+    includeQrOnBack: true,
+    qrMode: 'vcard',
+    subtleGradient: true,
+  },
+  {
+    id: 'preset-product-director',
+    title: 'Marcus Vance · Verve Foundry',
+    updatedAt: '2026-12-09T10:00:00Z',
+    data: {
+      fullName: 'Marcus Vance',
+      primaryRole: 'VP of Product Engineering',
+      secondaryRole: 'Distributed Cloud Systems',
+      companyName: 'Verve Foundry',
+      companyTagline: 'Cloud Infrastructure',
+      phone: '+1 (415) 890-4120',
+      email: 'marcus@vervefoundry.io',
+      location: 'San Francisco, CA',
+      website: 'www.vervefoundry.io',
+    },
+    paletteId: 'graphite-glacier',
+    useCustomPalette: false,
+    dimensionId: 'us-standard',
+    layoutId: 'executive-column',
+    fontPairingId: 'outfit-jakarta',
+    emblemId: 'prism',
+    backVariant: 'inverse',
+    includeQrOnBack: true,
+    qrMode: 'website',
+    subtleGradient: true,
+  },
+  {
+    id: 'preset-creative-square',
+    title: 'Kenji Sato · Koto Editions',
+    updatedAt: '2026-12-09T10:00:00Z',
+    data: {
+      fullName: 'Kenji Sato',
+      primaryRole: 'Art Director',
+      secondaryRole: 'Print & Brand Systems',
+      companyName: 'Koto Editions',
+      companyTagline: 'Visual Publishing',
+      phone: '+81 3-5550-1942',
+      email: 'kenji@kotoeditions.jp',
+      location: 'Tokyo, Japan',
+      website: 'www.kotoeditions.jp',
+    },
+    paletteId: 'plum-mist',
+    useCustomPalette: false,
+    dimensionId: 'square-modern',
+    layoutId: 'centered-editorial',
+    fontPairingId: 'jakarta-dm',
+    emblemId: 'lattice',
+    backVariant: 'tonal',
+    includeQrOnBack: true,
+    qrMode: 'vcard',
+    subtleGradient: true,
   },
 ];
