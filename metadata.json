@@ -1,0 +1,6 @@
+{
+  "name": "Card Atelier — Minimalist Business Card Studio",
+  "description": "Modern minimalist business card redesign studio for Hermann Owono featuring soft harmonious color palettes, bespoke vector iconography, interactive 3D flip preview, print-ready SVG export, and live vCard QR code generation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
