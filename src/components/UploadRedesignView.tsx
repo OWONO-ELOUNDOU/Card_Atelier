@@ -1,5 +1,6 @@
 import React, {useRef, useState} from 'react';
 import {ArrowRight, Check, Palette, SlidersHorizontal, Upload} from 'lucide-react';
+import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {CURATED_PALETTES} from '../data/palettes';
 import type {
   BusinessCardData,
@@ -38,6 +39,7 @@ export const UploadRedesignView: React.FC<UploadRedesignViewProps> = ({
   onUpdateData,
   onOpenStudio,
 }) => {
+  const prefersReducedMotion = useReducedMotion();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -142,7 +144,11 @@ export const UploadRedesignView: React.FC<UploadRedesignViewProps> = ({
       </div>
 
       {/* Dropzone */}
-      <div
+      <motion.div
+        animate={
+          prefersReducedMotion ? undefined : {scale: isDragging ? 1.01 : 1}
+        }
+        transition={{duration: prefersReducedMotion ? 0 : 0.16}}
         onDragOver={(e) => {
           e.preventDefault();
           setIsDragging(true);
@@ -191,11 +197,21 @@ export const UploadRedesignView: React.FC<UploadRedesignViewProps> = ({
             <p className="text-xs text-[#B91C1C] font-medium">{uploadError}</p>
           )}
         </div>
-      </div>
+      </motion.div>
 
       {/* Active Redesign Workbench */}
+      <AnimatePresence>
       {uploadedAnalysis && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        <motion.div
+          initial={prefersReducedMotion ? false : {opacity: 0, y: 12}}
+          animate={{opacity: 1, y: 0}}
+          exit={prefersReducedMotion ? undefined : {opacity: 0, y: -6}}
+          transition={{
+            duration: prefersReducedMotion ? 0 : 0.24,
+            ease: [0.16, 1, 0.3, 1],
+          }}
+          className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start"
+        >
           {/* Left: Comparison Canvas & Palette Analysis */}
           <div className="lg:col-span-7 flex flex-col gap-5 bg-white border border-[#E2E6EA] rounded-2xl p-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -210,33 +226,56 @@ export const UploadRedesignView: React.FC<UploadRedesignViewProps> = ({
               </div>
 
               <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#EAECEF] border border-[#DDE1E6]">
-                <button
-                  type="button"
-                  onClick={() => setCompareMode('side-by-side')}
-                  className={`px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                    compareMode === 'side-by-side'
-                      ? 'bg-white text-[#171A1D] shadow-xs'
-                      : 'text-[#5A626A]'
-                  }`}
-                >
-                  Side-by-Side
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCompareMode('wipe')}
-                  className={`px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                    compareMode === 'wipe'
-                      ? 'bg-white text-[#171A1D] shadow-xs'
-                      : 'text-[#5A626A]'
-                  }`}
-                >
-                  Wipe Slider
-                </button>
+                {(
+                  [
+                    {id: 'side-by-side', label: 'Side-by-Side'},
+                    {id: 'wipe', label: 'Wipe Slider'},
+                  ] as const
+                ).map((mode) => {
+                  const active = compareMode === mode.id;
+                  return (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => setCompareMode(mode.id)}
+                      className={`relative px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'text-[#171A1D]'
+                          : 'text-[#5A626A] hover:text-[#171A1D]'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="compare-mode-pill"
+                          transition={
+                            prefersReducedMotion
+                              ? {duration: 0}
+                              : {type: 'spring', stiffness: 420, damping: 32}
+                          }
+                          className="absolute inset-0 rounded-md bg-white shadow-xs"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="relative z-10">{mode.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
+            <AnimatePresence mode="wait" initial={false}>
             {compareMode === 'side-by-side' ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+              <motion.div
+                key="compare-side-by-side"
+                initial={prefersReducedMotion ? false : {opacity: 0, y: 6}}
+                animate={{opacity: 1, y: 0}}
+                exit={prefersReducedMotion ? undefined : {opacity: 0, y: -4}}
+                transition={{
+                  duration: prefersReducedMotion ? 0 : 0.16,
+                  ease: [0.16, 1, 0.3, 1],
+                }}
+                className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center"
+              >
                 <div className="flex flex-col gap-2">
                   <div
                     className="rounded-xl overflow-hidden border border-[#DDE1E6] bg-[#F4F6F7]"
@@ -267,9 +306,19 @@ export const UploadRedesignView: React.FC<UploadRedesignViewProps> = ({
                     Redesigned Output
                   </span>
                 </div>
-              </div>
+              </motion.div>
             ) : (
-              <div className="flex flex-col gap-3">
+              <motion.div
+                key="compare-wipe"
+                initial={prefersReducedMotion ? false : {opacity: 0, y: 6}}
+                animate={{opacity: 1, y: 0}}
+                exit={prefersReducedMotion ? undefined : {opacity: 0, y: -4}}
+                transition={{
+                  duration: prefersReducedMotion ? 0 : 0.16,
+                  ease: [0.16, 1, 0.3, 1],
+                }}
+                className="flex flex-col gap-3"
+              >
                 <div
                   className="relative w-full rounded-xl overflow-hidden border border-[#DDE1E6] select-none"
                   style={{
@@ -309,8 +358,9 @@ export const UploadRedesignView: React.FC<UploadRedesignViewProps> = ({
                     className="flex-1 accent-[#1E2D2A] cursor-pointer"
                   />
                 </label>
-              </div>
+              </motion.div>
             )}
+            </AnimatePresence>
 
             <div className="h-px bg-[#ECEFF2]" />
 
@@ -538,8 +588,9 @@ export const UploadRedesignView: React.FC<UploadRedesignViewProps> = ({
               <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </div>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
     </section>
   );
 };

@@ -1,6 +1,6 @@
 import React, {useState} from 'react';
 import {RotateCw, Ruler} from 'lucide-react';
-import {motion, useReducedMotion} from 'motion/react';
+import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import type {
   CardDesignConfig,
   CardDimensionSpec,
@@ -68,28 +68,38 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
           aria-label="Card preview mode"
           className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#EAECEF] border border-[#DDE1E6]"
         >
-          <button
-            type="button"
-            onClick={() => onViewModeChange('flip')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              viewMode === 'flip'
-                ? 'bg-white text-[#171A1D] shadow-xs'
-                : 'text-[#5A626A] hover:text-[#171A1D]'
-            }`}
-          >
-            Interactive Flip
-          </button>
-          <button
-            type="button"
-            onClick={() => onViewModeChange('side-by-side')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              viewMode === 'side-by-side'
-                ? 'bg-white text-[#171A1D] shadow-xs'
-                : 'text-[#5A626A] hover:text-[#171A1D]'
-            }`}
-          >
-            Front & Back
-          </button>
+          {(
+            [
+              {id: 'flip', label: 'Interactive Flip'},
+              {id: 'side-by-side', label: 'Front & Back'},
+            ] as const
+          ).map((mode) => {
+            const active = viewMode === mode.id;
+            return (
+              <button
+                key={mode.id}
+                type="button"
+                onClick={() => onViewModeChange(mode.id)}
+                className={`relative px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  active ? 'text-[#171A1D]' : 'text-[#5A626A] hover:text-[#171A1D]'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="stage-mode-pill"
+                    transition={
+                      prefersReducedMotion
+                        ? {duration: 0}
+                        : {type: 'spring', stiffness: 420, damping: 32}
+                    }
+                    className="absolute inset-0 rounded-md bg-white shadow-xs"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative z-10">{mode.label}</span>
+              </button>
+            );
+          })}
         </div>
 
         <div className="flex items-center gap-2">
@@ -121,44 +131,124 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
       </div>
 
       {/* Stage Surface */}
-      <div className="rounded-2xl bg-[#EAECEF] border border-[#E0E4E8] p-6 sm:p-10 flex items-center justify-center">
-        {viewMode === 'flip' ? (
-          <div
-            className={`w-full flex flex-col items-center gap-4 ${
-              isSquare ? 'max-w-[380px]' : 'max-w-[540px]'
-            }`}
-          >
-            <div
-              className="w-full card-perspective cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E2D2A] rounded-xl"
-              onMouseMove={handleMouseMove}
-              onMouseLeave={resetTilt}
-              onClick={handleFlip}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  handleFlip();
-                }
+      <div className="rounded-2xl bg-[#EAECEF] border border-[#E0E4E8] p-6 sm:p-10 flex items-center justify-center overflow-hidden">
+        <AnimatePresence mode="wait" initial={false}>
+          {viewMode === 'flip' ? (
+            <motion.div
+              key="flip-stage"
+              initial={prefersReducedMotion ? false : {opacity: 0, y: 6}}
+              animate={{opacity: 1, y: 0}}
+              exit={prefersReducedMotion ? undefined : {opacity: 0, y: -4}}
+              transition={{
+                duration: prefersReducedMotion ? 0 : 0.18,
+                ease: [0.16, 1, 0.3, 1],
               }}
-              role="button"
-              tabIndex={0}
-              aria-label={`Business card ${activeSide} view. Activate to flip.`}
+              className={`w-full flex flex-col items-center gap-4 ${
+                isSquare ? 'max-w-[380px]' : 'max-w-[540px]'
+              }`}
+            >
+              <div
+                className="w-full card-perspective cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E2D2A] rounded-xl"
+                onMouseMove={handleMouseMove}
+                onMouseLeave={resetTilt}
+                onClick={handleFlip}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleFlip();
+                  }
+                }}
+                role="button"
+                tabIndex={0}
+                aria-label={`Business card ${activeSide} view. Activate to flip.`}
+              >
+                <motion.div
+                  className="relative w-full card-preserve-3d"
+                  style={{
+                    aspectRatio: `${dimension.widthMm} / ${dimension.heightMm}`,
+                  }}
+                  animate={{
+                    rotateY: (activeSide === 'back' ? 180 : 0) + tilt.rotateY,
+                    rotateX: tilt.rotateX,
+                  }}
+                  transition={
+                    prefersReducedMotion
+                      ? {duration: 0}
+                      : {type: 'spring', stiffness: 220, damping: 24, mass: 0.9}
+                  }
+                >
+                  <div className="absolute inset-0 card-backface-hidden rounded-xl overflow-hidden shadow-[0_20px_48px_-14px_rgba(18,24,28,0.18)] border border-black/8">
+                    <BusinessCardFront
+                      config={config}
+                      palette={palette}
+                      dimension={dimension}
+                      showGuides={showGuides}
+                    />
+                  </div>
+
+                  <div className="absolute inset-0 card-backface-hidden card-rotate-y-180 rounded-xl overflow-hidden shadow-[0_20px_48px_-14px_rgba(18,24,28,0.18)] border border-black/8">
+                    <BusinessCardBack
+                      config={config}
+                      palette={palette}
+                      dimension={dimension}
+                      showGuides={showGuides}
+                    />
+                  </div>
+                </motion.div>
+              </div>
+
+              <div className="flex items-center gap-3 text-xs text-[#5A626A]">
+                <button
+                  type="button"
+                  onClick={() => onSideChange('front')}
+                  className={`font-medium transition-colors cursor-pointer ${
+                    activeSide === 'front'
+                      ? 'text-[#171A1D] underline underline-offset-4'
+                      : 'hover:text-[#171A1D]'
+                  }`}
+                >
+                  Front Face
+                </button>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={() => onSideChange('back')}
+                  className={`font-medium transition-colors cursor-pointer ${
+                    activeSide === 'back'
+                      ? 'text-[#171A1D] underline underline-offset-4'
+                      : 'hover:text-[#171A1D]'
+                  }`}
+                >
+                  Back Face
+                </button>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono tabular-nums text-[11px] text-[#5A626A]">
+                  {dimension.label}
+                </span>
+              </div>
+            </motion.div>
+          ) : (
+            <motion.div
+              key="side-by-side-stage"
+              initial={prefersReducedMotion ? false : {opacity: 0, y: 6}}
+              animate={{opacity: 1, y: 0}}
+              exit={prefersReducedMotion ? undefined : {opacity: 0, y: -4}}
+              transition={{
+                duration: prefersReducedMotion ? 0 : 0.18,
+                ease: [0.16, 1, 0.3, 1],
+              }}
+              className="w-full grid grid-cols-1 xl:grid-cols-2 gap-6 items-center"
             >
               <motion.div
-                className="relative w-full card-preserve-3d"
-                style={{
-                  aspectRatio: `${dimension.widthMm} / ${dimension.heightMm}`,
+                initial={prefersReducedMotion ? false : {opacity: 0, y: 8}}
+                animate={{opacity: 1, y: 0}}
+                transition={{
+                  duration: prefersReducedMotion ? 0 : 0.2,
+                  ease: [0.16, 1, 0.3, 1],
                 }}
-                animate={{
-                  rotateY: (activeSide === 'back' ? 180 : 0) + tilt.rotateY,
-                  rotateX: tilt.rotateX,
-                }}
-                transition={
-                  prefersReducedMotion
-                    ? {duration: 0}
-                    : {type: 'spring', stiffness: 220, damping: 24, mass: 0.9}
-                }
+                className="flex flex-col gap-2.5"
               >
-                <div className="absolute inset-0 card-backface-hidden rounded-xl overflow-hidden shadow-[0_20px_48px_-14px_rgba(18,24,28,0.18)] border border-black/8">
+                <div className="rounded-xl overflow-hidden shadow-[0_16px_38px_-12px_rgba(18,24,28,0.16)] border border-black/8">
                   <BusinessCardFront
                     config={config}
                     palette={palette}
@@ -166,8 +256,22 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
                     showGuides={showGuides}
                   />
                 </div>
+                <span className="text-xs font-medium text-[#5A626A]">
+                  Front · {dimension.label}
+                </span>
+              </motion.div>
 
-                <div className="absolute inset-0 card-backface-hidden card-rotate-y-180 rounded-xl overflow-hidden shadow-[0_20px_48px_-14px_rgba(18,24,28,0.18)] border border-black/8">
+              <motion.div
+                initial={prefersReducedMotion ? false : {opacity: 0, y: 8}}
+                animate={{opacity: 1, y: 0}}
+                transition={{
+                  duration: prefersReducedMotion ? 0 : 0.2,
+                  delay: prefersReducedMotion ? 0 : 0.05,
+                  ease: [0.16, 1, 0.3, 1],
+                }}
+                className="flex flex-col gap-2.5"
+              >
+                <div className="rounded-xl overflow-hidden shadow-[0_16px_38px_-12px_rgba(18,24,28,0.16)] border border-black/8">
                   <BusinessCardBack
                     config={config}
                     palette={palette}
@@ -175,70 +279,13 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
                     showGuides={showGuides}
                   />
                 </div>
+                <span className="text-xs font-medium text-[#5A626A]">
+                  Back · {config.includeQrOnBack ? 'Emblem & QR Code' : 'Minimalist Emblem'}
+                </span>
               </motion.div>
-            </div>
-
-            <div className="flex items-center gap-3 text-xs text-[#5A626A]">
-              <button
-                type="button"
-                onClick={() => onSideChange('front')}
-                className={`font-medium transition-colors cursor-pointer ${
-                  activeSide === 'front'
-                    ? 'text-[#171A1D] underline underline-offset-4'
-                    : 'hover:text-[#171A1D]'
-                }`}
-              >
-                Front Face
-              </button>
-              <span aria-hidden="true">·</span>
-              <button
-                type="button"
-                onClick={() => onSideChange('back')}
-                className={`font-medium transition-colors cursor-pointer ${
-                  activeSide === 'back'
-                    ? 'text-[#171A1D] underline underline-offset-4'
-                    : 'hover:text-[#171A1D]'
-                }`}
-              >
-                Back Face
-              </button>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums text-[11px] text-[#5A626A]">
-                {dimension.label}
-              </span>
-            </div>
-          </div>
-        ) : (
-          <div className="w-full grid grid-cols-1 xl:grid-cols-2 gap-6 items-center">
-            <div className="flex flex-col gap-2.5">
-              <div className="rounded-xl overflow-hidden shadow-[0_16px_38px_-12px_rgba(18,24,28,0.16)] border border-black/8">
-                <BusinessCardFront
-                  config={config}
-                  palette={palette}
-                  dimension={dimension}
-                  showGuides={showGuides}
-                />
-              </div>
-              <span className="text-xs font-medium text-[#5A626A]">
-                Front · {dimension.label}
-              </span>
-            </div>
-
-            <div className="flex flex-col gap-2.5">
-              <div className="rounded-xl overflow-hidden shadow-[0_16px_38px_-12px_rgba(18,24,28,0.16)] border border-black/8">
-                <BusinessCardBack
-                  config={config}
-                  palette={palette}
-                  dimension={dimension}
-                  showGuides={showGuides}
-                />
-              </div>
-              <span className="text-xs font-medium text-[#5A626A]">
-                Back · {config.includeQrOnBack ? 'Emblem & QR Code' : 'Minimalist Emblem'}
-              </span>
-            </div>
-          </div>
-        )}
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </div>
   );

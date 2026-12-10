@@ -1,5 +1,6 @@
 import React from 'react';
 import {Download, Printer} from 'lucide-react';
+import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {CARD_DIMENSIONS} from '../data/palettes';
 import type {
   CardDesignConfig,
@@ -44,6 +45,7 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
   onExportBackPng,
   onPrint,
 }) => {
+  const prefersReducedMotion = useReducedMotion();
   const pxW = Math.round((dimension.widthMm / 25.4) * 300);
   const pxH = Math.round((dimension.heightMm / 25.4) * 300);
   const multiUpCount = dimension.id === 'square-modern' ? 6 : 8;
@@ -74,28 +76,40 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
       <div className="bg-white border border-[#E2E6EA] rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
           <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#EAECEF] border border-[#DDE1E6]">
-            <button
-              type="button"
-              onClick={() => onPrintModeChange('pair')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                printMode === 'pair'
-                  ? 'bg-white text-[#171A1D] shadow-xs'
-                  : 'text-[#5A626A]'
-              }`}
-            >
-              Front + Back Pair
-            </button>
-            <button
-              type="button"
-              onClick={() => onPrintModeChange('multi-up')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                printMode === 'multi-up'
-                  ? 'bg-white text-[#171A1D] shadow-xs'
-                  : 'text-[#5A626A]'
-              }`}
-            >
-              A4 Sheet ({multiUpCount}-Up)
-            </button>
+            {(
+              [
+                {id: 'pair', label: 'Front + Back Pair'},
+                {id: 'multi-up', label: `A4 Sheet (${multiUpCount}-Up)`},
+              ] as const
+            ).map((mode) => {
+              const active = printMode === mode.id;
+              return (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => onPrintModeChange(mode.id)}
+                  className={`relative px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'text-[#171A1D]'
+                      : 'text-[#5A626A] hover:text-[#171A1D]'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="print-mode-pill"
+                      transition={
+                        prefersReducedMotion
+                          ? {duration: 0}
+                          : {type: 'spring', stiffness: 420, damping: 32}
+                      }
+                      className="absolute inset-0 rounded-md bg-white shadow-xs"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="relative z-10">{mode.label}</span>
+                </button>
+              );
+            })}
           </div>
 
           <button
@@ -144,8 +158,19 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
               <span>TRIM: {dimension.label}</span>
             </div>
 
+            <AnimatePresence mode="wait" initial={false}>
             {printMode === 'pair' ? (
-              <div className="flex flex-col items-center gap-8 w-full py-4">
+              <motion.div
+                key="print-pair"
+                initial={prefersReducedMotion ? false : {opacity: 0, y: 8}}
+                animate={{opacity: 1, y: 0}}
+                exit={prefersReducedMotion ? undefined : {opacity: 0, y: -4}}
+                transition={{
+                  duration: prefersReducedMotion ? 0 : 0.18,
+                  ease: [0.16, 1, 0.3, 1],
+                }}
+                className="flex flex-col items-center gap-8 w-full py-4"
+              >
                 <div
                   className={`w-full ${
                     dimension.id === 'square-modern'
@@ -180,9 +205,19 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
                     dimension={dimension}
                   />
                 </div>
-              </div>
+              </motion.div>
             ) : (
-              <div className="w-full grid grid-cols-2 gap-3">
+              <motion.div
+                key="print-multi-up"
+                initial={prefersReducedMotion ? false : {opacity: 0, y: 8}}
+                animate={{opacity: 1, y: 0}}
+                exit={prefersReducedMotion ? undefined : {opacity: 0, y: -4}}
+                transition={{
+                  duration: prefersReducedMotion ? 0 : 0.18,
+                  ease: [0.16, 1, 0.3, 1],
+                }}
+                className="w-full grid grid-cols-2 gap-3"
+              >
                 {Array.from({length: multiUpCount}).map((_, index) => (
                   <div
                     key={index}
@@ -199,8 +234,9 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
                     />
                   </div>
                 ))}
-              </div>
+              </motion.div>
             )}
+            </AnimatePresence>
           </div>
         </div>
 

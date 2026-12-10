@@ -1,0 +1,150 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private account profile for an authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "businessName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "BusinessCard": {
+      "title": "BusinessCard",
+      "description": "A created or redesigned business card configuration owned by a user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["created", "redesigned"]
+        },
+        "paletteId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "useCustomPalette": {
+          "type": "boolean"
+        },
+        "dimensionId": {
+          "type": "string",
+          "enum": ["eu-standard", "us-standard", "jp-standard", "square-modern"]
+        },
+        "layoutId": {
+          "type": "string",
+          "enum": [
+            "minimal-split",
+            "architectural",
+            "centered-editorial",
+            "executive-column"
+          ]
+        },
+        "fontPairingId": {
+          "type": "string",
+          "enum": ["jakarta-dm", "outfit-jakarta", "cormorant-dm"]
+        },
+        "emblemId": {
+          "type": "string",
+          "enum": ["aperture", "prism", "monolith", "lattice"]
+        },
+        "backVariant": {
+          "type": "string",
+          "enum": ["inverse", "tonal"]
+        },
+        "includeQrOnBack": {
+          "type": "boolean"
+        },
+        "qrMode": {
+          "type": "string",
+          "enum": ["vcard", "website"]
+        },
+        "subtleGradient": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "sourceType",
+        "paletteId",
+        "useCustomPalette",
+        "dimensionId",
+        "layoutId",
+        "fontPairingId",
+        "emblemId",
+        "backVariant",
+        "includeQrOnBack",
+        "qrMode",
+        "subtleGradient",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private user account documents containing display name, business name, and email."
+    },
+    "/cards/{cardId}": {
+      "schema": {
+        "$ref": "#/entities/BusinessCard"
+      },
+      "description": "Created and redesigned business card designs scoped strictly to ownerId."
+    }
+  }
+}

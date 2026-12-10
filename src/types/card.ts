@@ -64,10 +64,15 @@ export interface ColorPalette {
   isDarkFront?: boolean;
 }
 
+export type CardSourceType = 'created' | 'redesigned';
+
 export interface CardDesignConfig {
   id: string;
+  ownerId?: string;
   title: string;
+  sourceType?: CardSourceType;
   updatedAt: string;
+  createdAt?: string;
   data: BusinessCardData;
   paletteId: string;
   customPalette?: ColorPalette;
@@ -81,6 +86,13 @@ export interface CardDesignConfig {
   includeQrOnBack: boolean;
   qrMode: QrPayloadMode;
   subtleGradient: boolean;
+}
+
+export interface UserProfileData {
+  uid: string;
+  displayName: string;
+  businessName: string;
+  email: string;
 }
 
 export interface UploadedCardAnalysis {

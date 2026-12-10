@@ -1,5 +1,6 @@
 import React from 'react';
 import {Globe, Mail, MapPin, Phone} from 'lucide-react';
+import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {FONT_PAIRINGS} from '../data/palettes';
 import type {
   CardDesignConfig,
@@ -27,6 +28,7 @@ export const BusinessCardFront: React.FC<BusinessCardFrontProps> = ({
   showGuides = false,
   className = '',
 }) => {
+  const prefersReducedMotion = useReducedMotion();
   const {data} = config;
   const fontPair =
     FONT_PAIRINGS.find((f) => f.id === config.fontPairingId) ?? FONT_PAIRINGS[0];
@@ -55,20 +57,26 @@ export const BusinessCardFront: React.FC<BusinessCardFrontProps> = ({
       />
 
       {/* Safe Margin Print Guides */}
-      {showGuides && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-[5.5%] border border-dashed z-20"
-          style={{borderColor: palette.secondary, opacity: 0.6}}
-        >
-          <span
-            className="absolute -top-4 left-0 font-mono text-[9px] tracking-tight"
-            style={{color: palette.secondary}}
+      <AnimatePresence>
+        {showGuides && (
+          <motion.div
+            aria-hidden="true"
+            initial={prefersReducedMotion ? false : {opacity: 0}}
+            animate={{opacity: 0.6}}
+            exit={prefersReducedMotion ? undefined : {opacity: 0}}
+            transition={{duration: prefersReducedMotion ? 0 : 0.16}}
+            className="pointer-events-none absolute inset-[5.5%] border border-dashed z-20"
+            style={{borderColor: palette.secondary}}
           >
-            SAFE ZONE · {dimension.label} · {dimension.bleedMm} mm BLEED
-          </span>
-        </div>
-      )}
+            <span
+              className="absolute -top-4 left-0 font-mono text-[9px] tracking-tight"
+              style={{color: palette.secondary}}
+            >
+              SAFE ZONE · {dimension.label} · {dimension.bleedMm} mm BLEED
+            </span>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Layout 1: Minimalist Split (Default) */}
       {config.layoutId === 'minimal-split' && (

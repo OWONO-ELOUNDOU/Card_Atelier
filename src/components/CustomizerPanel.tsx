@@ -1,5 +1,6 @@
 import React, {useRef, useState} from 'react';
 import {Download, ImagePlus, Printer, RotateCcw, Trash2} from 'lucide-react';
+import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {
   CARD_DIMENSIONS,
   CARD_LAYOUTS,
@@ -82,6 +83,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
   onResetCurrent,
   isExportingPng,
 }) => {
+  const prefersReducedMotion = useReducedMotion();
   const [tab, setTab] = useState<InspectorTab>('content');
   const [logoError, setLogoError] = useState<string | null>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
@@ -172,22 +174,37 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
               {id: 'design', label: 'Design'},
               {id: 'export', label: 'Download'},
             ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={tab === item.id}
-              onClick={() => setTab(item.id)}
-              className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                tab === item.id
-                  ? 'bg-white text-[#171A1D] shadow-xs'
-                  : 'text-[#5A626A] hover:text-[#171A1D]'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
+          ).map((item) => {
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setTab(item.id)}
+                className={`relative px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'text-[#171A1D]'
+                    : 'text-[#5A626A] hover:text-[#171A1D]'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="inspector-tab-pill"
+                    transition={
+                      prefersReducedMotion
+                        ? {duration: 0}
+                        : {type: 'spring', stiffness: 420, damping: 32}
+                    }
+                    className="absolute inset-0 rounded-md bg-white shadow-xs"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative z-10">{item.label}</span>
+              </button>
+            );
+          })}
         </div>
 
         <button
@@ -201,9 +218,20 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
         </button>
       </div>
 
+      <AnimatePresence mode="wait" initial={false}>
       {/* TAB 1: CONTENT */}
       {tab === 'content' && (
-        <div className="flex flex-col gap-5">
+        <motion.div
+          key="tab-content"
+          initial={prefersReducedMotion ? false : {opacity: 0, y: 6}}
+          animate={{opacity: 1, y: 0}}
+          exit={prefersReducedMotion ? undefined : {opacity: 0, y: -4}}
+          transition={{
+            duration: prefersReducedMotion ? 0 : 0.16,
+            ease: [0.16, 1, 0.3, 1],
+          }}
+          className="flex flex-col gap-5"
+        >
           <div className="flex flex-col gap-3">
             <h3 className="font-display text-xs font-semibold text-[#171A1D]">
               Identity & Brand
@@ -297,43 +325,71 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
               </button>
             </div>
 
-            {config.includeQrOnBack && (
-              <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#EAECEF] border border-[#DDE1E6]">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdateConfig((prev) => ({...prev, qrMode: 'vcard'}))
-                  }
-                  className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                    config.qrMode === 'vcard'
-                      ? 'bg-white text-[#171A1D] shadow-xs'
-                      : 'text-[#5A626A] hover:text-[#171A1D]'
-                  }`}
+            <AnimatePresence initial={false}>
+              {config.includeQrOnBack && (
+                <motion.div
+                  initial={prefersReducedMotion ? false : {opacity: 0, y: -4}}
+                  animate={{opacity: 1, y: 0}}
+                  exit={prefersReducedMotion ? undefined : {opacity: 0, y: -4}}
+                  transition={{duration: prefersReducedMotion ? 0 : 0.15}}
+                  className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#EAECEF] border border-[#DDE1E6]"
                 >
-                  vCard Contact
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdateConfig((prev) => ({...prev, qrMode: 'website'}))
-                  }
-                  className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                    config.qrMode === 'website'
-                      ? 'bg-white text-[#171A1D] shadow-xs'
-                      : 'text-[#5A626A] hover:text-[#171A1D]'
-                  }`}
-                >
-                  Website URL
-                </button>
-              </div>
-            )}
+                  {(
+                    [
+                      {id: 'vcard', label: 'vCard Contact'},
+                      {id: 'website', label: 'Website URL'},
+                    ] as const
+                  ).map((mode) => {
+                    const active = config.qrMode === mode.id;
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() =>
+                          onUpdateConfig((prev) => ({...prev, qrMode: mode.id}))
+                        }
+                        className={`relative px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                          active
+                            ? 'text-[#171A1D]'
+                            : 'text-[#5A626A] hover:text-[#171A1D]'
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="qr-target-pill"
+                            transition={
+                              prefersReducedMotion
+                                ? {duration: 0}
+                                : {type: 'spring', stiffness: 420, damping: 32}
+                            }
+                            className="absolute inset-0 rounded-md bg-white shadow-xs"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="relative z-10">{mode.label}</span>
+                      </button>
+                    );
+                  })}
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
-        </div>
+        </motion.div>
       )}
 
       {/* TAB 2: DESIGN */}
       {tab === 'design' && (
-        <div className="flex flex-col gap-5">
+        <motion.div
+          key="tab-design"
+          initial={prefersReducedMotion ? false : {opacity: 0, y: 6}}
+          animate={{opacity: 1, y: 0}}
+          exit={prefersReducedMotion ? undefined : {opacity: 0, y: -4}}
+          transition={{
+            duration: prefersReducedMotion ? 0 : 0.16,
+            ease: [0.16, 1, 0.3, 1],
+          }}
+          className="flex flex-col gap-5"
+        >
           {/* Card Dimensions */}
           <div className="flex flex-col gap-2">
             <h3 className="font-display text-xs font-semibold text-[#171A1D]">
@@ -628,12 +684,22 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
               </button>
             </div>
           </div>
-        </div>
+        </motion.div>
       )}
 
       {/* TAB 3: EXPORT & PRINT */}
       {tab === 'export' && (
-        <div className="flex flex-col gap-4">
+        <motion.div
+          key="tab-export"
+          initial={prefersReducedMotion ? false : {opacity: 0, y: 6}}
+          animate={{opacity: 1, y: 0}}
+          exit={prefersReducedMotion ? undefined : {opacity: 0, y: -4}}
+          transition={{
+            duration: prefersReducedMotion ? 0 : 0.16,
+            ease: [0.16, 1, 0.3, 1],
+          }}
+          className="flex flex-col gap-4"
+        >
           <div className="p-3.5 rounded-xl bg-[#F6F7F8] border border-[#E6E9ED] flex flex-col gap-1">
             <span className="text-xs font-semibold text-[#171A1D]">
               Output Calibration
@@ -714,8 +780,9 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
               <span>Configure & Print Sheet ({activeDimension.label})</span>
             </button>
           </div>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
     </aside>
   );
 };

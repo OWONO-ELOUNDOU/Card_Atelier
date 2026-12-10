@@ -1,5 +1,7 @@
 import React, {useState} from 'react';
-import {Copy, Plus, Search, Trash2} from 'lucide-react';
+import {Cloud, Copy, Plus, Search, Trash2, Upload} from 'lucide-react';
+import type {User} from 'firebase/auth';
+import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {CARD_DIMENSIONS, CURATED_PALETTES, STARTER_PRESETS} from '../data/palettes';
 import type {CardDesignConfig, ColorPalette} from '../types/card';
 import {BusinessCardFront} from './BusinessCardFront';
@@ -7,12 +9,18 @@ import {BusinessCardFront} from './BusinessCardFront';
 interface CardLibraryViewProps {
   cards: CardDesignConfig[];
   activeCardId: string;
+  user: User | null;
+  isSyncing: boolean;
   onSelectCard: (id: string) => void;
   onCreateBlankCard: () => void;
+  onStartRedesignUpload: () => void;
   onDuplicateCard: (id: string) => void;
   onDeleteCard: (id: string) => void;
   onLoadTemplate: (preset: CardDesignConfig) => void;
+  onOpenAccount: () => void;
 }
+
+type OriginFilter = 'all' | 'created' | 'redesigned';
 
 function resolveCardPalette(card: CardDesignConfig): ColorPalette {
   if (card.useCustomPalette && card.customPalette) {
@@ -24,21 +32,32 @@ function resolveCardPalette(card: CardDesignConfig): ColorPalette {
 }
 
 /**
- * Workspace library for managing saved business cards and starting from industry templates.
+ * Cloud and local card management view displaying all created and redesigned cards
+ * with origin filters, search, duplication, deletion, and template starters.
  */
 export const CardLibraryView: React.FC<CardLibraryViewProps> = ({
   cards,
   activeCardId,
+  user,
+  isSyncing,
   onSelectCard,
   onCreateBlankCard,
+  onStartRedesignUpload,
   onDuplicateCard,
   onDeleteCard,
   onLoadTemplate,
+  onOpenAccount,
 }) => {
+  const prefersReducedMotion = useReducedMotion();
   const [query, setQuery] = useState('');
+  const [originFilter, setOriginFilter] = useState<OriginFilter>('all');
 
   const normalizedQuery = query.trim().toLowerCase();
   const filteredCards = cards.filter((card) => {
+    const source = card.sourceType === 'redesigned' ? 'redesigned' : 'created';
+    if (originFilter !== 'all' && source !== originFilter) {
+      return false;
+    }
     if (!normalizedQuery) return true;
     const haystack = [
       card.data.fullName,
@@ -51,19 +70,45 @@ export const CardLibraryView: React.FC<CardLibraryViewProps> = ({
     return haystack.includes(normalizedQuery);
   });
 
+  const createdCount = cards.filter(
+    (c) => (c.sourceType ?? 'created') === 'created',
+  ).length;
+  const redesignedCount = cards.filter(
+    (c) => c.sourceType === 'redesigned',
+  ).length;
+
   return (
-    <section className="flex flex-col gap-10">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+    <section className="flex flex-col gap-8">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#171A1D]">
-            Saved Business Cards
+            Card Management
           </h1>
-          <p className="mt-1.5 text-sm text-[#5A626A]">
-            Manage personal or team business card profiles, duplicate layouts for colleagues, or start a new design from scratch.
-          </p>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs sm:text-sm text-[#5A626A]">
+            <span>{cards.length} Total</span>
+            <span aria-hidden="true">·</span>
+            <span>{createdCount} Created</span>
+            <span aria-hidden="true">·</span>
+            <span>{redesignedCount} Redesigned</span>
+            <span aria-hidden="true">·</span>
+            {user?.emailVerified ? (
+              <span className="inline-flex items-center gap-1.5 text-[#1E2D2A] font-medium">
+                <Cloud className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{isSyncing ? 'Syncing to cloud...' : 'Synced to your account'}</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenAccount}
+                className="font-medium text-[#1E2D2A] hover:underline cursor-pointer"
+              >
+                Sign in to sync across devices
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative">
             <Search
               className="w-3.5 h-3.5 text-[#6B747D] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -75,9 +120,18 @@ export const CardLibraryView: React.FC<CardLibraryViewProps> = ({
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search cards..."
               aria-label="Search saved cards"
-              className="pl-8 pr-3 py-2 rounded-lg border border-[#DCE0E5] bg-white text-xs text-[#171A1D] focus:border-[#1E2D2A] focus:outline-none w-48"
+              className="pl-8 pr-3 py-2 rounded-lg border border-[#DCE0E5] bg-white text-xs text-[#171A1D] focus:border-[#1E2D2A] focus:outline-none w-44"
             />
           </div>
+
+          <button
+            type="button"
+            onClick={onStartRedesignUpload}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#DCE0E5] bg-white text-xs font-medium text-[#171A1D] hover:bg-[#F5F7F8] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Redesign Upload</span>
+          </button>
 
           <button
             type="button"
@@ -90,42 +144,115 @@ export const CardLibraryView: React.FC<CardLibraryViewProps> = ({
         </div>
       </div>
 
-      {/* Saved Cards Grid */}
+      {/* Origin Segmented Filter */}
+      <div className="flex items-center justify-between gap-4">
+        <div
+          role="group"
+          aria-label="Filter cards by origin"
+          className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#EAECEF] border border-[#DDE1E6]"
+        >
+          {(
+            [
+              {id: 'all', label: `All (${cards.length})`},
+              {id: 'created', label: `Created (${createdCount})`},
+              {id: 'redesigned', label: `Redesigned (${redesignedCount})`},
+            ] as const
+          ).map((item) => {
+            const active = originFilter === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setOriginFilter(item.id)}
+                className={`relative px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'text-[#171A1D]'
+                    : 'text-[#5A626A] hover:text-[#171A1D]'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="origin-filter-pill"
+                    transition={
+                      prefersReducedMotion
+                        ? {duration: 0}
+                        : {type: 'spring', stiffness: 420, damping: 32}
+                    }
+                    className="absolute inset-0 rounded-md bg-white shadow-xs"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative z-10">{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Cards Grid */}
       {filteredCards.length === 0 ? (
         <div className="bg-white border border-[#E2E6EA] rounded-2xl p-10 text-center flex flex-col items-center gap-3">
           <p className="font-display text-sm font-semibold text-[#171A1D]">
-            No matching cards found
+            No matching cards in this view
           </p>
           <p className="text-xs text-[#5A626A]">
-            Adjust your search filter or create a fresh business card.
+            {originFilter === 'redesigned'
+              ? 'Upload an existing card to redesign it and save it here.'
+              : 'Adjust your search filter or create a new business card.'}
           </p>
           <button
             type="button"
             onClick={() => {
               setQuery('');
-              onCreateBlankCard();
+              if (originFilter === 'redesigned') {
+                onStartRedesignUpload();
+              } else {
+                setOriginFilter('all');
+                onCreateBlankCard();
+              }
             }}
             className="px-4 py-2 rounded-lg bg-[#1E2D2A] text-xs font-medium text-white cursor-pointer"
           >
-            Create New Card
+            {originFilter === 'redesigned'
+              ? 'Upload Card to Redesign'
+              : 'Create New Card'}
           </button>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredCards.map((card) => {
-            const palette = resolveCardPalette(card);
-            const dim =
-              CARD_DIMENSIONS.find((d) => d.id === card.dimensionId) ??
-              CARD_DIMENSIONS[0];
-            const isActive = card.id === activeCardId;
+          <AnimatePresence mode="popLayout">
+            {filteredCards.map((card, index) => {
+              const palette = resolveCardPalette(card);
+              const dim =
+                CARD_DIMENSIONS.find((d) => d.id === card.dimensionId) ??
+                CARD_DIMENSIONS[0];
+              const isActive = card.id === activeCardId;
+              const originLabel =
+                card.sourceType === 'redesigned' ? 'Redesigned' : 'Created';
 
-            return (
-              <div
-                key={card.id}
-                className={`bg-white rounded-2xl border p-4 flex flex-col gap-3.5 transition-colors ${
-                  isActive ? 'border-[#1E2D2A]' : 'border-[#E2E6EA]'
-                }`}
-              >
+              return (
+                <motion.div
+                  key={card.id}
+                  layout={!prefersReducedMotion}
+                  initial={
+                    prefersReducedMotion ? false : {opacity: 0, y: 10, scale: 0.98}
+                  }
+                  animate={{opacity: 1, y: 0, scale: 1}}
+                  exit={
+                    prefersReducedMotion
+                      ? undefined
+                      : {opacity: 0, scale: 0.96}
+                  }
+                  transition={{
+                    duration: prefersReducedMotion ? 0 : 0.2,
+                    delay: prefersReducedMotion ? 0 : Math.min(index * 0.035, 0.2),
+                    ease: [0.16, 1, 0.3, 1],
+                  }}
+                  whileHover={prefersReducedMotion ? undefined : {y: -2}}
+                  className={`bg-white rounded-2xl border p-4 flex flex-col gap-3.5 transition-colors ${
+                    isActive ? 'border-[#1E2D2A]' : 'border-[#E2E6EA]'
+                  }`}
+                >
                 <button
                   type="button"
                   onClick={() => onSelectCard(card.id)}
@@ -144,7 +271,7 @@ export const CardLibraryView: React.FC<CardLibraryViewProps> = ({
                       {card.data.fullName || 'Untitled Card'}
                     </p>
                     <p className="text-xs text-[#5A626A] truncate">
-                      {card.data.companyName} · {dim.label}
+                      {card.data.companyName || 'Company'} · {originLabel} · {dim.label}
                     </p>
                   </div>
 
@@ -171,20 +298,21 @@ export const CardLibraryView: React.FC<CardLibraryViewProps> = ({
                     )}
                   </div>
                 </div>
-              </div>
-            );
-          })}
+              </motion.div>
+              );
+            })}
+          </AnimatePresence>
         </div>
       )}
 
-      {/* Starter Templates Row */}
+      {/* Starter Templates */}
       <div className="pt-8 border-t border-[#E2E6EA] flex flex-col gap-5">
         <div>
           <h2 className="font-display text-lg font-semibold text-[#171A1D]">
             Starter Templates
           </h2>
           <p className="mt-1 text-xs text-[#5A626A]">
-            Add a ready-made layout preset to your library and customize every detail.
+            Add a curated layout preset to your account and customize every detail.
           </p>
         </div>
 
@@ -195,8 +323,10 @@ export const CardLibraryView: React.FC<CardLibraryViewProps> = ({
               CARD_DIMENSIONS.find((d) => d.id === preset.dimensionId) ??
               CARD_DIMENSIONS[0];
             return (
-              <div
+              <motion.div
                 key={preset.id}
+                whileHover={prefersReducedMotion ? undefined : {y: -2}}
+                transition={{duration: prefersReducedMotion ? 0 : 0.16}}
                 className="bg-white border border-[#E2E6EA] rounded-2xl p-3.5 flex flex-col gap-3"
               >
                 <div className="rounded-lg overflow-hidden border border-black/8">
@@ -223,7 +353,7 @@ export const CardLibraryView: React.FC<CardLibraryViewProps> = ({
                     Use Template
                   </button>
                 </div>
-              </div>
+              </motion.div>
             );
           })}
         </div>

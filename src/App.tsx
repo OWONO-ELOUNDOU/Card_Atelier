@@ -3,14 +3,19 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, {useEffect, useMemo, useState} from 'react';
-import {Printer} from 'lucide-react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {Cloud, Printer, User as UserIcon} from 'lucide-react';
+import {onAuthStateChanged, type User} from 'firebase/auth';
+import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
+import {AccountModal} from './components/AccountModal';
+import {AuthPage} from './components/AuthPage';
 import {BusinessCardBack} from './components/BusinessCardBack';
 import {BusinessCardFront} from './components/BusinessCardFront';
 import {CardLibraryView} from './components/CardLibraryView';
 import {CustomizerPanel} from './components/CustomizerPanel';
 import {InteractiveCardStage} from './components/InteractiveCardStage';
 import {PrintSheetView} from './components/PrintSheetView';
+import {ProtectedRoute} from './components/ProtectedRoute';
 import {UploadRedesignView} from './components/UploadRedesignView';
 import {
   CARD_DIMENSIONS,
@@ -18,6 +23,13 @@ import {
   DEFAULT_CARD_DATA,
   STARTER_PRESETS,
 } from './data/palettes';
+import {auth} from './firebase';
+import {
+  deleteCardFromFirestore,
+  ensureUserProfile,
+  fetchUserCards,
+  saveCardToFirestore,
+} from './services/firebaseService';
 import type {
   BusinessCardData,
   CardDesignConfig,
@@ -26,14 +38,25 @@ import type {
   PrintSheetMode,
   StageViewMode,
   UploadedCardAnalysis,
+  UserProfileData,
   WorkspaceTab,
 } from './types/card';
 import {downloadSvgAsHighResPng} from './utils/pngExport';
+import {
+  type AppRoute,
+  isAuthRoute,
+  isProtectedRoute,
+  parseAppRoute,
+  type ProtectedAppRoute,
+  ROUTE_LABELS,
+  ROUTE_TO_TAB,
+  TAB_TO_ROUTE,
+} from './utils/routing';
 import {sanitizeFilename} from './utils/sanitization';
 import {generateBackCardSvg, generateFrontCardSvg} from './utils/svgExport';
 import {buildVCardPayload, downloadTextFile} from './utils/vcard';
 
-const LIBRARY_STORAGE_KEY = 'card_atelier_library_v2';
+const LIBRARY_STORAGE_PREFIX = 'card_atelier_library_v2_';
 
 interface PersistedLibrary {
   cards: CardDesignConfig[];
@@ -44,14 +67,18 @@ function createCardId(): string {
   return `card-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
-function loadLibraryState(): PersistedLibrary {
+function getDefaultLibraryState(): PersistedLibrary {
+  return {
+    cards: [STARTER_PRESETS[0]],
+    activeCardId: STARTER_PRESETS[0].id,
+  };
+}
+
+function loadUserLibraryState(uid: string): PersistedLibrary {
   try {
-    const raw = window.localStorage.getItem(LIBRARY_STORAGE_KEY);
+    const raw = window.localStorage.getItem(`${LIBRARY_STORAGE_PREFIX}${uid}`);
     if (!raw) {
-      return {
-        cards: [STARTER_PRESETS[0]],
-        activeCardId: STARTER_PRESETS[0].id,
-      };
+      return getDefaultLibraryState();
     }
     const parsed = JSON.parse(raw) as Partial<PersistedLibrary>;
     if (Array.isArray(parsed.cards) && parsed.cards.length > 0) {
@@ -64,22 +91,30 @@ function loadLibraryState(): PersistedLibrary {
       };
     }
   } catch {
-    // Fallback to initial preset on malformed storage
+    // Fallback cleanly on invalid localStorage state
   }
-  return {
-    cards: [STARTER_PRESETS[0]],
-    activeCardId: STARTER_PRESETS[0].id,
-  };
+  return getDefaultLibraryState();
 }
 
 export default function App() {
-  const initialLibrary = useMemo(() => loadLibraryState(), []);
+  const prefersReducedMotion = useReducedMotion();
+  const initialLibrary = useMemo(() => getDefaultLibraryState(), []);
 
+  const [currentRoute, setCurrentRoute] = useState<AppRoute>(() =>
+    parseAppRoute(window.location.pathname),
+  );
+  const [intendedRoute, setIntendedRoute] = useState<ProtectedAppRoute | null>(() => {
+    const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
+    if (pathname === '/' || pathname === '/signin' || pathname === '/signup') {
+      return null;
+    }
+    const parsed = parseAppRoute(pathname);
+    return isProtectedRoute(parsed) ? parsed : null;
+  });
   const [cards, setCards] = useState<CardDesignConfig[]>(initialLibrary.cards);
   const [activeCardId, setActiveCardId] = useState<string>(
     initialLibrary.activeCardId,
   );
-  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('studio');
   const [activeSide, setActiveSide] = useState<CardSide>('front');
   const [viewMode, setViewMode] = useState<StageViewMode>('flip');
   const [showGuides, setShowGuides] = useState<boolean>(false);
@@ -88,6 +123,79 @@ export default function App() {
   const [uploadedAnalysis, setUploadedAnalysis] =
     useState<UploadedCardAnalysis | null>(null);
   const [isExportingPng, setIsExportingPng] = useState(false);
+
+  // Firebase Auth & Cloud Sync State
+  const [authReady, setAuthReady] = useState(false);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [userProfile, setUserProfile] = useState<UserProfileData | null>(null);
+  const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
+  const [isSyncingCloud, setIsSyncingCloud] = useState(false);
+  const [cloudBannerError, setCloudBannerError] = useState<string | null>(null);
+
+  const syncTimerRef = useRef<number | null>(null);
+  const skipNextAutoSyncRef = useRef<boolean>(false);
+
+  const navigateTo = useCallback((route: AppRoute, replace = false) => {
+    setCurrentRoute(route);
+    if (window.location.pathname !== route) {
+      if (replace) {
+        window.history.replaceState(null, '', route);
+      } else {
+        window.history.pushState(null, '', route);
+      }
+    }
+  }, []);
+
+  const setWorkspaceTab = useCallback(
+    (tab: WorkspaceTab) => {
+      navigateTo(TAB_TO_ROUTE[tab]);
+    },
+    [navigateTo],
+  );
+
+  // Listen to browser Back/Forward navigation
+  useEffect(() => {
+    const handlePopState = () => {
+      const nextRoute = parseAppRoute(window.location.pathname);
+      if (!currentUser && isProtectedRoute(nextRoute)) {
+        setIntendedRoute(nextRoute);
+        navigateTo('/signin', true);
+        return;
+      }
+      setCurrentRoute(nextRoute);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [currentUser, navigateTo]);
+
+  // Route Protection Guard: redirect unauthenticated visitors to /signin
+  // and restore any requested principal route once authenticated.
+  useEffect(() => {
+    if (!authReady) return;
+    if (!currentUser && !isAuthRoute(currentRoute)) {
+      if (isProtectedRoute(currentRoute) && window.location.pathname !== '/') {
+        setIntendedRoute(currentRoute);
+      }
+      navigateTo('/signin', true);
+    } else if (currentUser && isAuthRoute(currentRoute)) {
+      const destination = intendedRoute ?? '/studio';
+      setIntendedRoute(null);
+      navigateTo(destination, true);
+    }
+  }, [authReady, currentUser, currentRoute, intendedRoute, navigateTo]);
+
+  // Keep page title synchronized with active route for SEO and accessibility
+  useEffect(() => {
+    if (currentRoute === '/signin') {
+      document.title = 'Sign In · Card Atelier';
+    } else if (currentRoute === '/signup') {
+      document.title = 'Create Account · Card Atelier';
+    } else if (isProtectedRoute(currentRoute)) {
+      document.title = `${ROUTE_LABELS[currentRoute]} · Card Atelier`;
+    }
+  }, [currentRoute]);
+
+  const workspaceTab: WorkspaceTab = ROUTE_TO_TAB[currentRoute] ?? 'studio';
 
   const activeConfig = useMemo(
     () => cards.find((c) => c.id === activeCardId) ?? cards[0],
@@ -111,23 +219,147 @@ export default function App() {
     [activeConfig.dimensionId],
   );
 
+  // Subscribe to Firebase Authentication state
   useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      setCurrentUser(user);
+      setAuthReady(true);
+      setCloudBannerError(null);
+
+      if (!user) {
+        const defaults = getDefaultLibraryState();
+        skipNextAutoSyncRef.current = true;
+        setUserProfile(null);
+        setIsAccountModalOpen(false);
+        setCards(defaults.cards);
+        setActiveCardId(defaults.activeCardId);
+        setUploadedAnalysis(null);
+        setCloudBannerError(null);
+        return;
+      }
+
+      const cached = loadUserLibraryState(user.uid);
+      skipNextAutoSyncRef.current = true;
+      setCards(cached.cards);
+      setActiveCardId(cached.activeCardId);
+
+      if (!user.emailVerified) {
+        setUserProfile({
+          uid: user.uid,
+          displayName: user.displayName ?? 'User',
+          businessName: '',
+          email: user.email ?? '',
+        });
+        return;
+      }
+
+      setIsSyncingCloud(true);
+      try {
+        const [profile, cloudCards] = await Promise.all([
+          ensureUserProfile(user),
+          fetchUserCards(user.uid),
+        ]);
+        setUserProfile(profile);
+
+        if (cloudCards.length > 0) {
+          skipNextAutoSyncRef.current = true;
+          setCards(cloudCards);
+          setActiveCardId(cloudCards[0].id);
+        } else {
+          const initialCard: CardDesignConfig = {
+            ...STARTER_PRESETS[0],
+            id: createCardId(),
+            ownerId: user.uid,
+            sourceType: 'created',
+            updatedAt: new Date().toISOString(),
+          };
+          await saveCardToFirestore(user.uid, initialCard);
+          skipNextAutoSyncRef.current = true;
+          setCards([initialCard]);
+          setActiveCardId(initialCard.id);
+        }
+      } catch {
+        setCloudBannerError('Unable to sync cards from cloud storage.');
+      } finally {
+        setIsSyncingCloud(false);
+      }
+    });
+
+    return unsubscribe;
+  }, []);
+
+  // Persist locally in user-scoped offline cache when authenticated
+  useEffect(() => {
+    if (!currentUser) return;
     try {
       const payload: PersistedLibrary = {cards, activeCardId};
-      window.localStorage.setItem(LIBRARY_STORAGE_KEY, JSON.stringify(payload));
+      window.localStorage.setItem(
+        `${LIBRARY_STORAGE_PREFIX}${currentUser.uid}`,
+        JSON.stringify(payload),
+      );
     } catch {
-      // Ignore storage quota errors cleanly
+      // Ignore storage errors cleanly
     }
-  }, [cards, activeCardId]);
+  }, [cards, activeCardId, currentUser]);
 
-  const updateActiveCard = (
-    updater: (prev: CardDesignConfig) => CardDesignConfig,
-  ) => {
-    setCards((prevCards) =>
-      prevCards.map((card) =>
-        card.id === activeConfig.id ? updater(card) : card,
-      ),
-    );
+  // Debounced Firestore sync when authenticated & verified
+  useEffect(() => {
+    if (!authReady || !currentUser || !currentUser.emailVerified) {
+      return;
+    }
+
+    if (skipNextAutoSyncRef.current) {
+      skipNextAutoSyncRef.current = false;
+      return;
+    }
+
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+    }
+
+    const cardToSync = activeConfig;
+    const uid = currentUser.uid;
+
+    syncTimerRef.current = window.setTimeout(async () => {
+      setIsSyncingCloud(true);
+      try {
+        await saveCardToFirestore(uid, cardToSync);
+        setCloudBannerError(null);
+      } catch {
+        setCloudBannerError('Cloud save paused. Check connection or verification.');
+      } finally {
+        setIsSyncingCloud(false);
+      }
+    }, 1500);
+
+    return () => {
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+      }
+    };
+  }, [activeConfig, authReady, currentUser]);
+
+  const updateActiveCard = useCallback(
+    (updater: (prev: CardDesignConfig) => CardDesignConfig) => {
+      setCards((prevCards) =>
+        prevCards.map((card) =>
+          card.id === activeConfig.id ? updater(card) : card,
+        ),
+      );
+    },
+    [activeConfig.id],
+  );
+
+  const persistCardImmediately = async (card: CardDesignConfig) => {
+    if (!currentUser || !currentUser.emailVerified) return;
+    setIsSyncingCloud(true);
+    try {
+      await saveCardToFirestore(currentUser.uid, card);
+    } catch {
+      setCloudBannerError('Could not save card to cloud.');
+    } finally {
+      setIsSyncingCloud(false);
+    }
   };
 
   const handleExportFrontSvg = () => {
@@ -137,7 +369,11 @@ export default function App() {
       activeDimension,
     );
     const slug = sanitizeFilename(activeConfig.data.fullName);
-    downloadTextFile(svg, `${slug}-front-${activeDimension.id}.svg`, 'image/svg+xml');
+    downloadTextFile(
+      svg,
+      `${slug}-front-${activeDimension.id}.svg`,
+      'image/svg+xml',
+    );
   };
 
   const handleExportBackSvg = () => {
@@ -147,7 +383,11 @@ export default function App() {
       activeDimension,
     );
     const slug = sanitizeFilename(activeConfig.data.fullName);
-    downloadTextFile(svg, `${slug}-back-${activeDimension.id}.svg`, 'image/svg+xml');
+    downloadTextFile(
+      svg,
+      `${slug}-back-${activeDimension.id}.svg`,
+      'image/svg+xml',
+    );
   };
 
   const handleExportFrontPng = async () => {
@@ -203,16 +443,18 @@ export default function App() {
     const blank: CardDesignConfig = {
       ...STARTER_PRESETS[0],
       id: newId,
+      ownerId: currentUser?.uid,
+      sourceType: 'created',
       title: 'New Business Card',
       updatedAt: new Date().toISOString(),
       data: {
-        fullName: 'Alex Rivera',
+        fullName: userProfile?.displayName || 'Alex Rivera',
         primaryRole: 'Product Designer',
         secondaryRole: 'Brand Strategy',
-        companyName: 'Meridian Studio',
+        companyName: userProfile?.businessName || 'Meridian Studio',
         companyTagline: 'Design & Engineering',
         phone: '+1 555 234 5678',
-        email: 'alex@meridian.studio',
+        email: userProfile?.email || 'alex@meridian.studio',
         location: 'Montreal, Canada',
         website: 'www.meridian.studio',
       },
@@ -220,6 +462,7 @@ export default function App() {
     setCards((prev) => [blank, ...prev]);
     setActiveCardId(newId);
     setWorkspaceTab('studio');
+    void persistCardImmediately(blank);
   };
 
   const handleDuplicateCard = (id: string) => {
@@ -229,6 +472,7 @@ export default function App() {
     const cloned: CardDesignConfig = {
       ...source,
       id: copyId,
+      ownerId: currentUser?.uid,
       updatedAt: new Date().toISOString(),
       data: {
         ...source.data,
@@ -237,14 +481,22 @@ export default function App() {
     };
     setCards((prev) => [cloned, ...prev]);
     setActiveCardId(copyId);
+    void persistCardImmediately(cloned);
   };
 
-  const handleDeleteCard = (id: string) => {
+  const handleDeleteCard = async (id: string) => {
     if (cards.length <= 1) return;
     const remaining = cards.filter((c) => c.id !== id);
     setCards(remaining);
     if (activeCardId === id) {
       setActiveCardId(remaining[0].id);
+    }
+    if (currentUser?.emailVerified) {
+      try {
+        await deleteCardFromFirestore(id);
+      } catch {
+        setCloudBannerError('Failed to delete card from cloud.');
+      }
     }
   };
 
@@ -253,11 +505,14 @@ export default function App() {
     const created: CardDesignConfig = {
       ...preset,
       id: newId,
+      ownerId: currentUser?.uid,
+      sourceType: 'created',
       updatedAt: new Date().toISOString(),
     };
     setCards((prev) => [created, ...prev]);
     setActiveCardId(newId);
     setWorkspaceTab('studio');
+    void persistCardImmediately(created);
   };
 
   const handleApplyRedesignedPalette = (
@@ -266,6 +521,7 @@ export default function App() {
   ) => {
     updateActiveCard((prev) => ({
       ...prev,
+      sourceType: 'redesigned',
       updatedAt: new Date().toISOString(),
       useCustomPalette: useCustom,
       paletteId: useCustom ? prev.paletteId : nextPalette.id,
@@ -276,6 +532,7 @@ export default function App() {
   const handleUpdateDataFromUpload = (nextData: BusinessCardData) => {
     updateActiveCard((prev) => ({
       ...prev,
+      sourceType: 'redesigned',
       updatedAt: new Date().toISOString(),
       data: nextData,
     }));
@@ -285,15 +542,33 @@ export default function App() {
     updateActiveCard((prev) => ({
       ...STARTER_PRESETS[0],
       id: prev.id,
+      ownerId: prev.ownerId,
       updatedAt: new Date().toISOString(),
       data: DEFAULT_CARD_DATA,
     }));
   };
 
+  const authMode = currentRoute === '/signup' ? 'signup' : 'signin';
   const multiUpCount = activeDimension.id === 'square-modern' ? 6 : 8;
+  const accountButtonLabel =
+    userProfile?.displayName || currentUser?.displayName || 'Account';
 
   return (
-    <div className="min-h-screen bg-[#F6F7F8] text-[#171A1D]">
+    <ProtectedRoute
+      authReady={authReady}
+      user={currentUser}
+      fallback={
+        <AuthPage
+          mode={authMode}
+          redirectedFrom={intendedRoute}
+          onSwitchMode={(nextMode) =>
+            navigateTo(nextMode === 'signup' ? '/signup' : '/signin')
+          }
+        />
+      }
+    >
+      {currentUser && (
+      <div className="min-h-screen bg-[#F6F7F8] text-[#171A1D]">
       {/* Strict 3-Zone Top Navigation Bar */}
       <header className="no-print sticky top-0 z-30 bg-[#F6F7F8]/95 backdrop-blur-sm border-b border-[#E2E6EA]">
         <div className="max-w-[1340px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
@@ -313,32 +588,46 @@ export default function App() {
               [
                 {id: 'studio', label: 'Design Studio'},
                 {id: 'redesign', label: 'Upload & Redesign'},
-                {id: 'library', label: 'Saved Cards'},
+                {id: 'library', label: 'Card Manager'},
                 {id: 'print', label: 'Print & Export'},
               ] as const
-            ).map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setWorkspaceTab(item.id)}
-                className={`whitespace-nowrap shrink-0 transition-colors cursor-pointer py-1 border-b-2 ${
-                  workspaceTab === item.id
-                    ? 'text-[#171A1D] border-[#1E2D2A]'
-                    : 'text-[#5A626A] border-transparent hover:text-[#171A1D]'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
+            ).map((item) => {
+              const isActive = workspaceTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setWorkspaceTab(item.id)}
+                  className={`relative whitespace-nowrap shrink-0 transition-colors cursor-pointer py-1.5 ${
+                    isActive
+                      ? 'text-[#171A1D]'
+                      : 'text-[#5A626A] hover:text-[#171A1D]'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  {isActive && (
+                    <motion.span
+                      layoutId="nav-active-underline"
+                      transition={
+                        prefersReducedMotion
+                          ? {duration: 0}
+                          : {type: 'spring', stiffness: 420, damping: 34}
+                      }
+                      className="absolute left-0 right-0 -bottom-px h-0.5 bg-[#1E2D2A] rounded-full"
+                    />
+                  )}
+                </button>
+              );
+            })}
           </nav>
 
           <button
             type="button"
-            onClick={handlePrint}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1E2D2A] text-xs font-medium text-white hover:bg-[#2B3F3B] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            onClick={() => setIsAccountModalOpen(true)}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1E2D2A] text-xs font-medium text-white hover:bg-[#2B3F3B] transition-colors whitespace-nowrap shrink-0 cursor-pointer max-w-[180px]"
           >
-            <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Print Card</span>
+            <UserIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">{accountButtonLabel}</span>
           </button>
         </div>
 
@@ -348,7 +637,7 @@ export default function App() {
             [
               {id: 'studio', label: 'Studio'},
               {id: 'redesign', label: 'Redesign'},
-              {id: 'library', label: 'Saved'},
+              {id: 'library', label: 'Cards'},
               {id: 'print', label: 'Print'},
             ] as const
           ).map((item) => (
@@ -368,118 +657,187 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Workspace */}
+      {/* Main Protected Workspace */}
       <main className="no-print max-w-[1340px] mx-auto px-6 py-8">
-        {workspaceTab === 'studio' && (
-          <section className="flex flex-col gap-6">
-            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-              <div>
-                <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#171A1D] [text-wrap:balance]">
-                  {activeConfig.data.fullName || 'Business Card Studio'}
-                </h1>
-                <p className="mt-1 text-sm text-[#5A626A]">
-                  Create, customize, and export print-ready business cards with live vCard QR codes.
-                </p>
-              </div>
-              <div className="flex items-center gap-2 text-xs text-[#5A626A] whitespace-nowrap">
-                <span>{activePalette.name}</span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono tabular-nums">
-                  {activeDimension.label}
-                </span>
-                <span aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  onClick={() => setWorkspaceTab('redesign')}
-                  className="font-medium text-[#1E2D2A] hover:underline cursor-pointer"
-                >
-                  Upload Existing Card
-                </button>
-              </div>
-            </div>
+        <AnimatePresence>
+          {!currentUser.emailVerified && (
+            <motion.div
+              key="verify-banner"
+              initial={prefersReducedMotion ? false : {opacity: 0, y: -6}}
+              animate={{opacity: 1, y: 0}}
+              exit={prefersReducedMotion ? undefined : {opacity: 0, y: -6}}
+              transition={{duration: prefersReducedMotion ? 0 : 0.16}}
+              className="mb-6 rounded-xl border border-[#FDE68A] bg-[#FEFCE8] px-4 py-3 text-xs text-[#854D0E] flex flex-wrap items-center justify-between gap-3"
+            >
+              <span>
+                Your email address is not yet verified. Verify via your inbox link to enable cloud synchronization across devices.
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsAccountModalOpen(true)}
+                className="font-semibold text-[#713F12] underline cursor-pointer shrink-0"
+              >
+                Verify Email
+              </button>
+            </motion.div>
+          )}
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              <div className="lg:col-span-7 xl:col-span-8">
-                <InteractiveCardStage
-                  config={activeConfig}
-                  palette={activePalette}
-                  dimension={activeDimension}
-                  activeSide={activeSide}
-                  onSideChange={setActiveSide}
-                  viewMode={viewMode}
-                  onViewModeChange={setViewMode}
-                  showGuides={showGuides}
-                  onToggleGuides={() => setShowGuides((prev) => !prev)}
-                />
-              </div>
+          {cloudBannerError && (
+            <motion.div
+              key="cloud-error-banner"
+              initial={prefersReducedMotion ? false : {opacity: 0, y: -6}}
+              animate={{opacity: 1, y: 0}}
+              exit={prefersReducedMotion ? undefined : {opacity: 0, y: -6}}
+              transition={{duration: prefersReducedMotion ? 0 : 0.16}}
+              className="mb-6 rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] px-4 py-3 text-xs text-[#991B1B] flex items-center justify-between gap-4"
+            >
+              <span>{cloudBannerError}</span>
+              <button
+                type="button"
+                onClick={() => setCloudBannerError(null)}
+                className="font-medium underline cursor-pointer shrink-0"
+              >
+                Dismiss
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
-              <div className="lg:col-span-5 xl:col-span-4">
-                <CustomizerPanel
-                  config={activeConfig}
-                  activePalette={activePalette}
-                  activeDimension={activeDimension}
-                  onUpdateConfig={updateActiveCard}
-                  onExportFrontSvg={handleExportFrontSvg}
-                  onExportBackSvg={handleExportBackSvg}
-                  onExportFrontPng={handleExportFrontPng}
-                  onExportBackPng={handleExportBackPng}
-                  onDownloadVCard={handleDownloadVCard}
-                  onOpenPrintTab={() => setWorkspaceTab('print')}
-                  onResetCurrent={handleResetCurrent}
-                  isExportingPng={isExportingPng}
-                />
-              </div>
-            </div>
-          </section>
-        )}
-
-        {workspaceTab === 'redesign' && (
-          <UploadRedesignView
-            config={activeConfig}
-            palette={activePalette}
-            dimension={activeDimension}
-            uploadedAnalysis={uploadedAnalysis}
-            onAnalysisReady={setUploadedAnalysis}
-            onApplyPalette={handleApplyRedesignedPalette}
-            onUpdateData={handleUpdateDataFromUpload}
-            onOpenStudio={() => setWorkspaceTab('studio')}
-          />
-        )}
-
-        {workspaceTab === 'library' && (
-          <CardLibraryView
-            cards={cards}
-            activeCardId={activeConfig.id}
-            onSelectCard={(id) => {
-              setActiveCardId(id);
-              setWorkspaceTab('studio');
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={workspaceTab}
+            initial={prefersReducedMotion ? false : {opacity: 0, y: 8}}
+            animate={{opacity: 1, y: 0}}
+            exit={prefersReducedMotion ? undefined : {opacity: 0, y: -6}}
+            transition={{
+              duration: prefersReducedMotion ? 0 : 0.18,
+              ease: [0.16, 1, 0.3, 1],
             }}
-            onCreateBlankCard={handleCreateBlankCard}
-            onDuplicateCard={handleDuplicateCard}
-            onDeleteCard={handleDeleteCard}
-            onLoadTemplate={handleLoadTemplate}
-          />
-        )}
+          >
+            {workspaceTab === 'studio' && (
+              <section className="flex flex-col gap-6">
+                <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+                  <div>
+                    <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#171A1D] [text-wrap:balance]">
+                      {activeConfig.data.fullName || 'Business Card Studio'}
+                    </h1>
+                    <p className="mt-1 text-sm text-[#5A626A]">
+                      Create, customize, and export print-ready business cards with live vCard QR codes.
+                    </p>
+                  </div>
 
-        {workspaceTab === 'print' && (
-          <PrintSheetView
-            config={activeConfig}
-            palette={activePalette}
-            dimension={activeDimension}
-            printMode={printMode}
-            onPrintModeChange={setPrintMode}
-            showCropMarks={showCropMarks}
-            onToggleCropMarks={() => setShowCropMarks((prev) => !prev)}
-            onSelectDimension={(dimensionId) =>
-              updateActiveCard((prev) => ({...prev, dimensionId}))
-            }
-            onExportFrontSvg={handleExportFrontSvg}
-            onExportBackSvg={handleExportBackSvg}
-            onExportFrontPng={handleExportFrontPng}
-            onExportBackPng={handleExportBackPng}
-            onPrint={handlePrint}
-          />
-        )}
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-[#5A626A]">
+                    <span>{activePalette.name}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums">
+                      {activeDimension.label}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    {currentUser.emailVerified && (
+                      <span className="inline-flex items-center gap-1 text-[#1E2D2A] font-medium">
+                        <Cloud className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{isSyncingCloud ? 'Saving...' : 'Saved to cloud'}</span>
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setWorkspaceTab('print')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCE0E5] bg-white font-medium text-[#171A1D] hover:bg-[#F5F7F8] transition-colors cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Print</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+                  <div className="lg:col-span-7 xl:col-span-8">
+                    <InteractiveCardStage
+                      config={activeConfig}
+                      palette={activePalette}
+                      dimension={activeDimension}
+                      activeSide={activeSide}
+                      onSideChange={setActiveSide}
+                      viewMode={viewMode}
+                      onViewModeChange={setViewMode}
+                      showGuides={showGuides}
+                      onToggleGuides={() => setShowGuides((prev) => !prev)}
+                    />
+                  </div>
+
+                  <div className="lg:col-span-5 xl:col-span-4">
+                    <CustomizerPanel
+                      config={activeConfig}
+                      activePalette={activePalette}
+                      activeDimension={activeDimension}
+                      onUpdateConfig={updateActiveCard}
+                      onExportFrontSvg={handleExportFrontSvg}
+                      onExportBackSvg={handleExportBackSvg}
+                      onExportFrontPng={handleExportFrontPng}
+                      onExportBackPng={handleExportBackPng}
+                      onDownloadVCard={handleDownloadVCard}
+                      onOpenPrintTab={() => setWorkspaceTab('print')}
+                      onResetCurrent={handleResetCurrent}
+                      isExportingPng={isExportingPng}
+                    />
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {workspaceTab === 'redesign' && (
+              <UploadRedesignView
+                config={activeConfig}
+                palette={activePalette}
+                dimension={activeDimension}
+                uploadedAnalysis={uploadedAnalysis}
+                onAnalysisReady={setUploadedAnalysis}
+                onApplyPalette={handleApplyRedesignedPalette}
+                onUpdateData={handleUpdateDataFromUpload}
+                onOpenStudio={() => setWorkspaceTab('studio')}
+              />
+            )}
+
+            {workspaceTab === 'library' && (
+              <CardLibraryView
+                cards={cards}
+                activeCardId={activeConfig.id}
+                user={currentUser}
+                isSyncing={isSyncingCloud}
+                onSelectCard={(id) => {
+                  setActiveCardId(id);
+                  setWorkspaceTab('studio');
+                }}
+                onCreateBlankCard={handleCreateBlankCard}
+                onStartRedesignUpload={() => setWorkspaceTab('redesign')}
+                onDuplicateCard={handleDuplicateCard}
+                onDeleteCard={(id) => void handleDeleteCard(id)}
+                onLoadTemplate={handleLoadTemplate}
+                onOpenAccount={() => setIsAccountModalOpen(true)}
+              />
+            )}
+
+            {workspaceTab === 'print' && (
+              <PrintSheetView
+                config={activeConfig}
+                palette={activePalette}
+                dimension={activeDimension}
+                printMode={printMode}
+                onPrintModeChange={setPrintMode}
+                showCropMarks={showCropMarks}
+                onToggleCropMarks={() => setShowCropMarks((prev) => !prev)}
+                onSelectDimension={(dimensionId) =>
+                  updateActiveCard((prev) => ({...prev, dimensionId}))
+                }
+                onExportFrontSvg={handleExportFrontSvg}
+                onExportBackSvg={handleExportBackSvg}
+                onExportFrontPng={handleExportFrontPng}
+                onExportBackPng={handleExportBackPng}
+                onPrint={handlePrint}
+              />
+            )}
+          </motion.div>
+        </AnimatePresence>
       </main>
 
       {/* Quiet Footer */}
@@ -514,6 +872,16 @@ export default function App() {
           </div>
         </div>
       </footer>
+
+      {/* Account Settings & Sign-Out Modal */}
+      <AccountModal
+        isOpen={isAccountModalOpen}
+        onClose={() => setIsAccountModalOpen(false)}
+        user={currentUser}
+        profile={userProfile}
+        savedCardsCount={cards.length}
+        onProfileUpdated={setUserProfile}
+      />
 
       {/* Exact Physical Millimeter Print Sheet (Rendered Only During window.print) */}
       <div className="hidden print-only-sheet" aria-hidden="true">
@@ -557,7 +925,6 @@ export default function App() {
           </div>
         ) : (
           <>
-            {/* Page 1: Multi-Up Front Cards */}
             <div className="grid grid-cols-2 gap-[6mm] justify-items-center pt-[6mm]">
               {Array.from({length: multiUpCount}).map((_, idx) => (
                 <div
@@ -581,7 +948,6 @@ export default function App() {
               ))}
             </div>
 
-            {/* Page 2: Multi-Up Back Cards */}
             <div className="print-page-break grid grid-cols-2 gap-[6mm] justify-items-center pt-[6mm]">
               {Array.from({length: multiUpCount}).map((_, idx) => (
                 <div
@@ -607,6 +973,8 @@ export default function App() {
           </>
         )}
       </div>
-    </div>
+      </div>
+      )}
+    </ProtectedRoute>
   );
 }
