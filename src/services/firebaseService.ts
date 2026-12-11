@@ -33,6 +33,9 @@ import {
 import type {CardDesignConfig, ColorPalette, UserProfileData} from '../types/card';
 import {sanitizeText} from '../utils/sanitization';
 
+const knownPersistedCardIds = new Set<string>();
+const inFlightProfileEnsure = new Map<string, Promise<UserProfileData>>();
+
 function normalizeCardDataForFirestore(card: CardDesignConfig) {
   return {
     fullName: sanitizeText(card.data.fullName, 60),
@@ -103,7 +106,6 @@ export function formatFirebaseAuthError(error: unknown): string {
 
 export async function signInWithGoogle(): Promise<User> {
   const credential = await signInWithPopup(auth, googleProvider);
-  await ensureUserProfile(credential.user);
   return credential.user;
 }
 
@@ -144,6 +146,8 @@ export async function signInWithEmail(
 }
 
 export async function signOutUser(): Promise<void> {
+  knownPersistedCardIds.clear();
+  inFlightProfileEnsure.clear();
   await signOut(auth);
 }
 
@@ -165,51 +169,65 @@ export async function refreshCurrentUser(): Promise<User | null> {
   return auth.currentUser;
 }
 
-export async function ensureUserProfile(
+export function ensureUserProfile(
   user: User,
   businessName?: string,
 ): Promise<UserProfileData> {
-  const path = `users/${user.uid}`;
-  const docRef = doc(db, 'users', user.uid);
-  try {
-    const snap = await getDoc(docRef);
-    if (snap.exists()) {
-      const data = snap.data();
+  const existingTask = inFlightProfileEnsure.get(user.uid);
+  if (existingTask) {
+    return existingTask;
+  }
+
+  const task = (async (): Promise<UserProfileData> => {
+    const path = `users/${user.uid}`;
+    const docRef = doc(db, 'users', user.uid);
+    let currentOp = OperationType.GET;
+    try {
+      const snap = await getDoc(docRef);
+      if (snap.exists()) {
+        const data = snap.data();
+        return {
+          uid: String(data.uid ?? user.uid),
+          displayName: String(data.displayName ?? user.displayName ?? 'User'),
+          businessName: String(data.businessName ?? ''),
+          email: String(data.email ?? user.email ?? ''),
+        };
+      }
+
+      const displayName =
+        sanitizeText(user.displayName ?? '', 80).trim() ||
+        sanitizeText(user.email?.split('@')[0] ?? 'User', 80) ||
+        'User';
+      const safeEmail = sanitizeText(user.email ?? '', 120);
+      const safeBusiness = sanitizeText(businessName ?? '', 80);
+
+      if (user.emailVerified) {
+        currentOp = OperationType.WRITE;
+        await setDoc(docRef, {
+          uid: user.uid,
+          displayName,
+          businessName: safeBusiness,
+          email: safeEmail,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
       return {
-        uid: String(data.uid ?? user.uid),
-        displayName: String(data.displayName ?? user.displayName ?? 'User'),
-        businessName: String(data.businessName ?? ''),
-        email: String(data.email ?? user.email ?? ''),
-      };
-    }
-
-    const displayName =
-      sanitizeText(user.displayName ?? '', 80).trim() ||
-      sanitizeText(user.email?.split('@')[0] ?? 'User', 80) ||
-      'User';
-    const safeEmail = sanitizeText(user.email ?? '', 120);
-    const safeBusiness = sanitizeText(businessName ?? '', 80);
-
-    if (user.emailVerified) {
-      await setDoc(docRef, {
         uid: user.uid,
         displayName,
         businessName: safeBusiness,
         email: safeEmail,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      };
+    } catch (error) {
+      handleFirestoreError(error, currentOp, path);
+    } finally {
+      inFlightProfileEnsure.delete(user.uid);
     }
+  })();
 
-    return {
-      uid: user.uid,
-      displayName,
-      businessName: safeBusiness,
-      email: safeEmail,
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, path);
-  }
+  inFlightProfileEnsure.set(user.uid, task);
+  return task;
 }
 
 export async function updateUserAccountProfile(
@@ -274,6 +292,7 @@ export async function fetchUserCards(uid: string): Promise<CardDesignConfig[]> {
     );
     const snapshot = await getDocs(cardsQuery);
     const items: CardDesignConfig[] = snapshot.docs.map((docSnap) => {
+      knownPersistedCardIds.add(docSnap.id);
       const raw = docSnap.data();
       const updatedTs =
         raw.updatedAt instanceof Timestamp
@@ -365,8 +384,13 @@ export async function saveCardToFirestore(
   }
 
   try {
-    const existing = await getDoc(docRef);
-    if (existing.exists()) {
+    let existsInCloud = knownPersistedCardIds.has(safeId);
+    if (!existsInCloud) {
+      const existingSnap = await getDoc(docRef);
+      existsInCloud = existingSnap.exists();
+    }
+
+    if (existsInCloud) {
       const updatePayload: Record<string, unknown> = {
         title: baseFields.title,
         sourceType: baseFields.sourceType,
@@ -387,11 +411,13 @@ export async function saveCardToFirestore(
         updatePayload.customPalette = baseFields.customPalette;
       }
       await updateDoc(docRef, updatePayload);
+      knownPersistedCardIds.add(safeId);
     } else {
       await setDoc(docRef, {
         ...baseFields,
         createdAt: serverTimestamp(),
       });
+      knownPersistedCardIds.add(safeId);
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -403,6 +429,7 @@ export async function deleteCardFromFirestore(cardId: string): Promise<void> {
   const path = `cards/${safeId}`;
   try {
     await deleteDoc(doc(db, 'cards', safeId));
+    knownPersistedCardIds.delete(safeId);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

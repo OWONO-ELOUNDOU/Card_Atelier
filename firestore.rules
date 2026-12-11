@@ -7,7 +7,7 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
     }
 
     function incoming() {
@@ -219,7 +219,7 @@ service cloud.firestore {
     match /cards/{cardId} {
       allow get: if isValidId(cardId)
         && isSignedIn()
-        && existing().ownerId == request.auth.uid;
+        && (resource == null || existing().ownerId == request.auth.uid);
       allow list: if isSignedIn()
         && existing().ownerId == request.auth.uid;
       allow create: if isValidId(cardId)
