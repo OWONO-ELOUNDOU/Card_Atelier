@@ -4,8 +4,6 @@
  */
 
 import React, {
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -15,12 +13,16 @@ import React, {
 import {Cloud, Printer, User as UserIcon} from 'lucide-react';
 import {onAuthStateChanged, type User} from 'firebase/auth';
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
+import {AccountModal} from './components/AccountModal';
 import {AuthPage} from './components/AuthPage';
 import {BusinessCardBack} from './components/BusinessCardBack';
 import {BusinessCardFront} from './components/BusinessCardFront';
+import {CardLibraryView} from './components/CardLibraryView';
 import {CustomizerPanel} from './components/CustomizerPanel';
 import {InteractiveCardStage} from './components/InteractiveCardStage';
+import {PrintSheetView} from './components/PrintSheetView';
 import {ProtectedRoute} from './components/ProtectedRoute';
+import {UploadRedesignView} from './components/UploadRedesignView';
 import {
   CARD_DIMENSIONS,
   CURATED_PALETTES,
@@ -46,6 +48,7 @@ import type {
   UserProfileData,
   WorkspaceTab,
 } from './types/card';
+import {downloadSvgAsHighResPng} from './utils/pngExport';
 import {
   type AppRoute,
   isAuthRoute,
@@ -57,42 +60,10 @@ import {
   TAB_TO_ROUTE,
 } from './utils/routing';
 import {sanitizeFilename} from './utils/sanitization';
-
-const AccountModal = lazy(() =>
-  import('./components/AccountModal').then((m) => ({default: m.AccountModal})),
-);
-const UploadRedesignView = lazy(() =>
-  import('./components/UploadRedesignView').then((m) => ({
-    default: m.UploadRedesignView,
-  })),
-);
-const CardLibraryView = lazy(() =>
-  import('./components/CardLibraryView').then((m) => ({
-    default: m.CardLibraryView,
-  })),
-);
-const PrintSheetView = lazy(() =>
-  import('./components/PrintSheetView').then((m) => ({
-    default: m.PrintSheetView,
-  })),
-);
+import {generateBackCardSvg, generateFrontCardSvg} from './utils/svgExport';
+import {buildVCardPayload, downloadTextFile} from './utils/vcard';
 
 const LIBRARY_STORAGE_PREFIX = 'card_atelier_library_v2_';
-
-const WorkspaceViewFallback: React.FC = () => (
-  <div
-    className="min-h-[340px] rounded-2xl border border-[#E2E6EA] bg-white p-8 flex items-center justify-center"
-    role="status"
-    aria-live="polite"
-  >
-    <div className="flex flex-col items-center gap-3">
-      <div className="w-7 h-7 rounded-full border-2 border-[#DCE0E5] border-t-[#1E2D2A] animate-spin" />
-      <span className="text-xs font-medium text-[#5A626A]">
-        Loading workspace...
-      </span>
-    </div>
-  </div>
-);
 
 interface PersistedLibrary {
   cards: CardDesignConfig[];
@@ -488,11 +459,7 @@ export default function App() {
     }
   };
 
-  const handleExportFrontSvg = async () => {
-    const [{generateFrontCardSvg}, {downloadTextFile}] = await Promise.all([
-      import('./utils/svgExport'),
-      import('./utils/vcard'),
-    ]);
+  const handleExportFrontSvg = () => {
     const svg = generateFrontCardSvg(
       activeConfig,
       activePalette,
@@ -506,11 +473,7 @@ export default function App() {
     );
   };
 
-  const handleExportBackSvg = async () => {
-    const [{generateBackCardSvg}, {downloadTextFile}] = await Promise.all([
-      import('./utils/svgExport'),
-      import('./utils/vcard'),
-    ]);
+  const handleExportBackSvg = () => {
     const svg = generateBackCardSvg(
       activeConfig,
       activePalette,
@@ -527,11 +490,6 @@ export default function App() {
   const handleExportFrontPng = async () => {
     setIsExportingPng(true);
     try {
-      const [{generateFrontCardSvg}, {downloadSvgAsHighResPng}] =
-        await Promise.all([
-          import('./utils/svgExport'),
-          import('./utils/pngExport'),
-        ]);
       const svg = generateFrontCardSvg(
         activeConfig,
         activePalette,
@@ -551,11 +509,6 @@ export default function App() {
   const handleExportBackPng = async () => {
     setIsExportingPng(true);
     try {
-      const [{generateBackCardSvg}, {downloadSvgAsHighResPng}] =
-        await Promise.all([
-          import('./utils/svgExport'),
-          import('./utils/pngExport'),
-        ]);
       const svg = generateBackCardSvg(
         activeConfig,
         activePalette,
@@ -572,8 +525,7 @@ export default function App() {
     }
   };
 
-  const handleDownloadVCard = async () => {
-    const {buildVCardPayload, downloadTextFile} = await import('./utils/vcard');
+  const handleDownloadVCard = () => {
     const vcard = buildVCardPayload(activeConfig.data);
     const slug = sanitizeFilename(activeConfig.data.fullName);
     downloadTextFile(vcard, `${slug}.vcf`, 'text/vcard;charset=utf-8');
@@ -932,61 +884,55 @@ export default function App() {
             )}
 
             {workspaceTab === 'redesign' && (
-              <Suspense fallback={<WorkspaceViewFallback />}>
-                <UploadRedesignView
-                  config={activeConfig}
-                  palette={activePalette}
-                  dimension={activeDimension}
-                  uploadedAnalysis={uploadedAnalysis}
-                  onAnalysisReady={setUploadedAnalysis}
-                  onApplyPalette={handleApplyRedesignedPalette}
-                  onUpdateData={handleUpdateDataFromUpload}
-                  onOpenStudio={() => setWorkspaceTab('studio')}
-                />
-              </Suspense>
+              <UploadRedesignView
+                config={activeConfig}
+                palette={activePalette}
+                dimension={activeDimension}
+                uploadedAnalysis={uploadedAnalysis}
+                onAnalysisReady={setUploadedAnalysis}
+                onApplyPalette={handleApplyRedesignedPalette}
+                onUpdateData={handleUpdateDataFromUpload}
+                onOpenStudio={() => setWorkspaceTab('studio')}
+              />
             )}
 
             {workspaceTab === 'library' && (
-              <Suspense fallback={<WorkspaceViewFallback />}>
-                <CardLibraryView
-                  cards={cards}
-                  activeCardId={activeConfig.id}
-                  user={currentUser}
-                  isSyncing={isSyncingCloud}
-                  onSelectCard={(id) => {
-                    setActiveCardId(id);
-                    setWorkspaceTab('studio');
-                  }}
-                  onCreateBlankCard={handleCreateBlankCard}
-                  onStartRedesignUpload={() => setWorkspaceTab('redesign')}
-                  onDuplicateCard={handleDuplicateCard}
-                  onDeleteCard={(id) => void handleDeleteCard(id)}
-                  onLoadTemplate={handleLoadTemplate}
-                  onOpenAccount={() => setIsAccountModalOpen(true)}
-                />
-              </Suspense>
+              <CardLibraryView
+                cards={cards}
+                activeCardId={activeConfig.id}
+                user={currentUser}
+                isSyncing={isSyncingCloud}
+                onSelectCard={(id) => {
+                  setActiveCardId(id);
+                  setWorkspaceTab('studio');
+                }}
+                onCreateBlankCard={handleCreateBlankCard}
+                onStartRedesignUpload={() => setWorkspaceTab('redesign')}
+                onDuplicateCard={handleDuplicateCard}
+                onDeleteCard={(id) => void handleDeleteCard(id)}
+                onLoadTemplate={handleLoadTemplate}
+                onOpenAccount={() => setIsAccountModalOpen(true)}
+              />
             )}
 
             {workspaceTab === 'print' && (
-              <Suspense fallback={<WorkspaceViewFallback />}>
-                <PrintSheetView
-                  config={activeConfig}
-                  palette={activePalette}
-                  dimension={activeDimension}
-                  printMode={printMode}
-                  onPrintModeChange={setPrintMode}
-                  showCropMarks={showCropMarks}
-                  onToggleCropMarks={() => setShowCropMarks((prev) => !prev)}
-                  onSelectDimension={(dimensionId) =>
-                    updateActiveCard((prev) => ({...prev, dimensionId}))
-                  }
-                  onExportFrontSvg={handleExportFrontSvg}
-                  onExportBackSvg={handleExportBackSvg}
-                  onExportFrontPng={handleExportFrontPng}
-                  onExportBackPng={handleExportBackPng}
-                  onPrint={handlePrint}
-                />
-              </Suspense>
+              <PrintSheetView
+                config={activeConfig}
+                palette={activePalette}
+                dimension={activeDimension}
+                printMode={printMode}
+                onPrintModeChange={setPrintMode}
+                showCropMarks={showCropMarks}
+                onToggleCropMarks={() => setShowCropMarks((prev) => !prev)}
+                onSelectDimension={(dimensionId) =>
+                  updateActiveCard((prev) => ({...prev, dimensionId}))
+                }
+                onExportFrontSvg={handleExportFrontSvg}
+                onExportBackSvg={handleExportBackSvg}
+                onExportFrontPng={handleExportFrontPng}
+                onExportBackPng={handleExportBackPng}
+                onPrint={handlePrint}
+              />
             )}
           </motion.div>
         </AnimatePresence>
@@ -1027,17 +973,15 @@ export default function App() {
 
       {/* Account Settings, Sign-Out & Account Deletion Modal */}
       {isAccountModalOpen && (
-        <Suspense fallback={null}>
-          <AccountModal
-            isOpen={isAccountModalOpen}
-            onClose={() => setIsAccountModalOpen(false)}
-            user={currentUser}
-            profile={userProfile}
-            savedCardsCount={cards.length}
-            onProfileUpdated={setUserProfile}
-            onBeforeAccountDelete={handleBeforeAccountDelete}
-          />
-        </Suspense>
+        <AccountModal
+          isOpen={isAccountModalOpen}
+          onClose={() => setIsAccountModalOpen(false)}
+          user={currentUser}
+          profile={userProfile}
+          savedCardsCount={cards.length}
+          onProfileUpdated={setUserProfile}
+          onBeforeAccountDelete={handleBeforeAccountDelete}
+        />
       )}
 
       {/* Exact Physical Millimeter Print Sheet (Rendered Only During window.print) */}
