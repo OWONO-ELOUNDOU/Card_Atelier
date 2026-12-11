@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /signin
+Allow: /signup
+Disallow: /studio
+Disallow: /redesign
+Disallow: /cards
+Disallow: /print
+
+Sitemap: https://ais-dev-sogawf3bs6ttq6efw23kyb-637765699681.europe-west2.run.app/sitemap.xml

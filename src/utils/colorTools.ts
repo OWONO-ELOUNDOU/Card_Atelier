@@ -1,4 +1,5 @@
 import type {ColorPalette, UploadedCardAnalysis} from '../types/card';
+import {sanitizeHexColor, verifyImageMagicBytes} from './sanitization';
 
 interface RgbColor {
   r: number;
@@ -124,47 +125,113 @@ export function buildCustomPalette(
   gradientEnd: string,
   name = 'Custom Palette',
 ): ColorPalette {
-  const bgLum = relativeLuminance(hexToRgb(gradientStart));
+  const safePrimary = sanitizeHexColor(primary, '#1E2D2A');
+  const safeSecondary = sanitizeHexColor(secondary, '#5D7D74');
+  const safeStart = sanitizeHexColor(gradientStart, '#FCFDFC');
+  const safeEnd = sanitizeHexColor(gradientEnd, '#EDF2EF');
+
+  const bgLum = relativeLuminance(hexToRgb(safeStart));
   const isDarkFront = bgLum < 0.35;
 
-  const primaryRgb = hexToRgb(primary);
-  const bgRgb = hexToRgb(gradientStart);
+  const primaryRgb = hexToRgb(safePrimary);
+  const bgRgb = hexToRgb(safeStart);
   const mutedHex = rgbToHex(mixRgb(primaryRgb, bgRgb, 0.34));
-  const borderHex = rgbToHex(mixRgb(bgRgb, hexToRgb(secondary), isDarkFront ? 0.25 : 0.18));
+  const borderHex = rgbToHex(
+    mixRgb(bgRgb, hexToRgb(safeSecondary), isDarkFront ? 0.25 : 0.18),
+  );
 
-  const backStart = isDarkFront ? '#F8F9FA' : primary;
+  const backStart = isDarkFront ? '#F8F9FA' : safePrimary;
   const backEnd = isDarkFront
     ? '#EDF1F4'
     : rgbToHex(mixRgb(primaryRgb, {r: 255, g: 255, b: 255}, 0.1));
   const backText = isDarkFront ? '#192127' : '#F6F8F7';
   const backMuted = isDarkFront
     ? '#52606D'
-    : rgbToHex(mixRgb(hexToRgb(secondary), {r: 255, g: 255, b: 255}, 0.55));
+    : rgbToHex(mixRgb(hexToRgb(safeSecondary), {r: 255, g: 255, b: 255}, 0.55));
 
   return {
     id: 'custom',
     name,
     description: 'User-customized harmonious color system.',
-    primary,
-    secondary,
+    primary: safePrimary,
+    secondary: safeSecondary,
     mutedText: mutedHex,
-    gradientStart,
-    gradientEnd,
+    gradientStart: safeStart,
+    gradientEnd: safeEnd,
     borderColor: borderHex,
     backGradientStart: backStart,
     backGradientEnd: backEnd,
     backText,
     backMutedText: backMuted,
-    contrastRatio: computeContrastRatio(primary, gradientStart),
+    contrastRatio: computeContrastRatio(safePrimary, safeStart),
     isDarkFront,
   };
+}
+
+/**
+ * Validates magic bytes, resizes oversized logos to at most 512px,
+ * and exports an adapted WebP (or PNG fallback) data URL for fast rendering.
+ */
+export async function optimizeLogoImageFile(file: File): Promise<string> {
+  const validHeader = await verifyImageMagicBytes(file);
+  if (!validHeader) {
+    throw new Error('The selected file is not a valid PNG, JPG, or WebP image.');
+  }
+
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('Failed to decode logo image.'));
+    };
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      if (img.naturalWidth <= 0 || img.naturalHeight <= 0) {
+        reject(new Error('Logo image has invalid dimensions.'));
+        return;
+      }
+      const maxDim = 512;
+      const scale = Math.min(
+        1,
+        maxDim / Math.max(img.naturalWidth, img.naturalHeight),
+      );
+      const targetW = Math.max(1, Math.round(img.naturalWidth * scale));
+      const targetH = Math.max(1, Math.round(img.naturalHeight * scale));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        reject(new Error('Canvas context unavailable.'));
+        return;
+      }
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+
+      const webpUrl = canvas.toDataURL('image/webp', 0.9);
+      if (webpUrl.startsWith('data:image/webp;base64,')) {
+        resolve(webpUrl);
+        return;
+      }
+      resolve(canvas.toDataURL('image/png'));
+    };
+    img.src = objectUrl;
+  });
 }
 
 /**
  * Reads an uploaded card image file in-browser, extracts dominant colors via HTML5 Canvas,
  * and synthesizes a softer, desaturated harmonious redesign palette.
  */
-export function analyzeUploadedCardFile(file: File): Promise<UploadedCardAnalysis> {
+export async function analyzeUploadedCardFile(
+  file: File,
+): Promise<UploadedCardAnalysis> {
+  const validHeader = await verifyImageMagicBytes(file);
+  if (!validHeader) {
+    throw new Error('The uploaded file header does not match a valid PNG, JPG, or WebP image.');
+  }
+
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Could not read the selected image file.'));

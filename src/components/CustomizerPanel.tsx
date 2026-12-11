@@ -14,7 +14,7 @@ import type {
   CardDimensionSpec,
   ColorPalette,
 } from '../types/card';
-import {buildCustomPalette} from '../utils/colorTools';
+import {buildCustomPalette, optimizeLogoImageFile} from '../utils/colorTools';
 import {sanitizeText, validateImageUpload} from '../utils/sanitization';
 import {BrandMark} from './BrandMark';
 
@@ -106,7 +106,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
     }));
   };
 
-  const handleLogoUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+  const handleLogoUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
@@ -118,17 +118,18 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
     }
 
     setLogoError(null);
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = typeof reader.result === 'string' ? reader.result : '';
-      if (!result) return;
+    try {
+      const optimizedDataUrl = await optimizeLogoImageFile(file);
       onUpdateConfig((prev) => ({
         ...prev,
         updatedAt: new Date().toISOString(),
-        customLogoDataUrl: result,
+        customLogoDataUrl: optimizedDataUrl,
       }));
-    };
-    reader.readAsDataURL(file);
+    } catch (error) {
+      setLogoError(
+        error instanceof Error ? error.message : 'Unable to process uploaded logo.',
+      );
+    }
   };
 
   const handleCustomColorChange = (

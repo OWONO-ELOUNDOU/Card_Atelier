@@ -286,6 +286,8 @@ export const UploadRedesignView: React.FC<UploadRedesignViewProps> = ({
                     <img
                       src={uploadedAnalysis.imageDataUrl}
                       alt="Uploaded original business card"
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover"
                     />
                   </div>
@@ -338,6 +340,8 @@ export const UploadRedesignView: React.FC<UploadRedesignViewProps> = ({
                     <img
                       src={uploadedAnalysis.imageDataUrl}
                       alt="Uploaded original card overlay"
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover"
                     />
                   </div>

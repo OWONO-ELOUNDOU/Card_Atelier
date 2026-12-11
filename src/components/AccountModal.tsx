@@ -1,16 +1,19 @@
 import React, {useEffect, useState} from 'react';
 import {
+  AlertTriangle,
   Check,
   LogOut,
   Mail,
   RefreshCw,
   ShieldCheck,
+  Trash2,
   User as UserIcon,
   X,
 } from 'lucide-react';
 import type {User} from 'firebase/auth';
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {
+  deleteUserAccount,
   formatFirebaseAuthError,
   refreshCurrentUser,
   resendVerificationEmail,
@@ -30,6 +33,7 @@ interface AccountModalProps {
   profile: UserProfileData | null;
   savedCardsCount: number;
   onProfileUpdated: (next: UserProfileData) => void;
+  onBeforeAccountDelete?: () => void;
 }
 
 type AuthTab = 'signin' | 'signup';
@@ -45,6 +49,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   profile,
   savedCardsCount,
   onProfileUpdated,
+  onBeforeAccountDelete,
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const [authTab, setAuthTab] = useState<AuthTab>('signin');
@@ -52,6 +57,9 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const [businessName, setBusinessName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deletePhrase, setDeletePhrase] = useState('');
   const [isBusy, setIsBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
@@ -64,6 +72,9 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       setDisplayName(user.displayName ?? '');
       setBusinessName('');
     }
+    setShowDeleteConfirm(false);
+    setDeletePassword('');
+    setDeletePhrase('');
     setErrorMsg(null);
     setInfoMsg(null);
   }, [profile, user, isOpen]);
@@ -186,6 +197,34 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     setErrorMsg(null);
     try {
       await signOutUser();
+      onClose();
+    } catch (err) {
+      setErrorMsg(formatFirebaseAuthError(err));
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const hasPasswordProvider =
+    user?.providerData.some((p) => p.providerId === 'password') ?? false;
+
+  const handleDeleteAccount = async () => {
+    if (!user) return;
+    if (deletePhrase.trim().toUpperCase() !== 'DELETE') {
+      setErrorMsg('Type DELETE in the confirmation box to permanently delete your account.');
+      return;
+    }
+    if (hasPasswordProvider && !deletePassword) {
+      setErrorMsg('Enter your current password to verify your identity.');
+      return;
+    }
+
+    setIsBusy(true);
+    setErrorMsg(null);
+    setInfoMsg(null);
+    onBeforeAccountDelete?.();
+    try {
+      await deleteUserAccount(user, deletePassword);
       onClose();
     } catch (err) {
       setErrorMsg(formatFirebaseAuthError(err));
@@ -516,7 +555,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                       type="button"
                       disabled={isBusy}
                       onClick={handleSignOut}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#DCE0E5] text-xs font-medium text-[#5A626A] hover:text-[#B91C1C] hover:border-[#FCA5A5] transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#DCE0E5] text-xs font-medium text-[#5A626A] hover:text-[#171A1D] hover:bg-[#F6F7F8] transition-colors cursor-pointer"
                     >
                       <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Sign Out</span>
@@ -531,6 +570,99 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                     </button>
                   </div>
                 </form>
+
+                {/* Permanent Account Deletion Zone */}
+                <div className="pt-3 border-t border-[#ECEFF2] flex flex-col gap-3">
+                  {!showDeleteConfirm ? (
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-[11px] text-[#5A626A]">
+                        Permanently remove your account and all saved cards
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => {
+                          setShowDeleteConfirm(true);
+                          setErrorMsg(null);
+                          setInfoMsg(null);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#FCA5A5] text-xs font-medium text-[#B91C1C] hover:bg-[#FEF2F2] transition-colors cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Delete Account</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] p-3.5 flex flex-col gap-3">
+                      <div className="flex items-start gap-2">
+                        <AlertTriangle
+                          className="w-4 h-4 text-[#B91C1C] shrink-0 mt-0.5"
+                          aria-hidden="true"
+                        />
+                        <div className="text-xs text-[#991B1B] leading-relaxed">
+                          <strong className="font-semibold">Permanent action:</strong>{' '}
+                          Your profile, all {savedCardsCount} saved{' '}
+                          {savedCardsCount === 1 ? 'card' : 'cards'}, and local session cache will be permanently erased.
+                        </div>
+                      </div>
+
+                      {hasPasswordProvider && (
+                        <label className="flex flex-col gap-1">
+                          <span className="text-[11px] font-medium text-[#7F1D1D]">
+                            Current Password
+                          </span>
+                          <input
+                            type="password"
+                            autoComplete="current-password"
+                            value={deletePassword}
+                            onChange={(e) => setDeletePassword(e.target.value)}
+                            placeholder="Enter your password"
+                            className="rounded-lg border border-[#FCA5A5] bg-white px-3 py-1.5 text-xs text-[#171A1D] focus:border-[#B91C1C] focus:outline-none"
+                          />
+                        </label>
+                      )}
+
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[11px] font-medium text-[#7F1D1D]">
+                          Type DELETE to confirm
+                        </span>
+                        <input
+                          type="text"
+                          autoComplete="off"
+                          value={deletePhrase}
+                          onChange={(e) => setDeletePhrase(e.target.value)}
+                          placeholder="DELETE"
+                          className="rounded-lg border border-[#FCA5A5] bg-white px-3 py-1.5 text-xs font-mono text-[#171A1D] focus:border-[#B91C1C] focus:outline-none"
+                        />
+                      </label>
+
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => {
+                            setShowDeleteConfirm(false);
+                            setDeletePassword('');
+                            setDeletePhrase('');
+                            setErrorMsg(null);
+                          }}
+                          className="px-3 py-1.5 rounded-lg border border-[#E5E7EB] bg-white text-xs font-medium text-[#374151] hover:bg-[#F9FAFB] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={handleDeleteAccount}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#B91C1C] text-xs font-medium text-white hover:bg-[#991B1B] disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{isBusy ? 'Deleting...' : 'Confirm Delete'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </motion.div>

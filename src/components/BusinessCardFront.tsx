@@ -21,7 +21,7 @@ interface BusinessCardFrontProps {
  * Renders the front face of any customized or redesigned business card
  * honoring exact aspect ratio, layout template, typography pairing, and logo.
  */
-export const BusinessCardFront: React.FC<BusinessCardFrontProps> = ({
+export const BusinessCardFront: React.FC<BusinessCardFrontProps> = React.memo(({
   config,
   palette,
   dimension,
@@ -395,4 +395,4 @@ export const BusinessCardFront: React.FC<BusinessCardFrontProps> = ({
       )}
     </div>
   );
-};
+});

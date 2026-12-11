@@ -1,5 +1,9 @@
 import {
   createUserWithEmailAndPassword,
+  deleteUser,
+  EmailAuthProvider,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
   reload,
   sendEmailVerification,
   sendPasswordResetEmail,
@@ -22,6 +26,7 @@ import {
   Timestamp,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   auth,
@@ -31,10 +36,44 @@ import {
   OperationType,
 } from '../firebase';
 import type {CardDesignConfig, ColorPalette, UserProfileData} from '../types/card';
-import {sanitizeText} from '../utils/sanitization';
+import {sanitizeHexColor, sanitizeText} from '../utils/sanitization';
 
 const knownPersistedCardIds = new Set<string>();
 const inFlightProfileEnsure = new Map<string, Promise<UserProfileData>>();
+const LIBRARY_STORAGE_PREFIX = 'card_atelier_library_v2_';
+
+const VALID_DIMENSIONS = new Set([
+  'eu-standard',
+  'us-standard',
+  'jp-standard',
+  'square-modern',
+]);
+const VALID_LAYOUTS = new Set([
+  'minimal-split',
+  'architectural',
+  'centered-editorial',
+  'executive-column',
+]);
+const VALID_FONTS = new Set(['jakarta-dm', 'outfit-jakarta', 'cormorant-dm']);
+const VALID_EMBLEMS = new Set(['aperture', 'prism', 'monolith', 'lattice']);
+
+export function clearUserLocalStorage(uid?: string): void {
+  try {
+    window.localStorage.removeItem('card_atelier_library_v2');
+    if (uid) {
+      window.localStorage.removeItem(`${LIBRARY_STORAGE_PREFIX}${uid}`);
+    } else {
+      for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
+        const key = window.localStorage.key(i);
+        if (key?.startsWith(LIBRARY_STORAGE_PREFIX)) {
+          window.localStorage.removeItem(key);
+        }
+      }
+    }
+  } catch {
+    // Ignore storage removal errors
+  }
+}
 
 function normalizeCardDataForFirestore(card: CardDesignConfig) {
   return {
@@ -95,6 +134,8 @@ export function formatFirebaseAuthError(error: unknown): string {
         return 'Sign-in popup was closed before completing.';
       case 'auth/operation-not-allowed':
         return 'Email/Password sign-in is not yet enabled in the Firebase Console (Authentication → Sign-in method). You can sign in right away with Google or enable Email/Password in Firebase Console.';
+      case 'auth/requires-recent-login':
+        return 'For security, please re-authenticate before deleting your account.';
       case 'auth/too-many-requests':
         return 'Too many attempts. Please wait a moment before trying again.';
       default:
@@ -146,8 +187,10 @@ export async function signInWithEmail(
 }
 
 export async function signOutUser(): Promise<void> {
+  const uid = auth.currentUser?.uid;
   knownPersistedCardIds.clear();
   inFlightProfileEnsure.clear();
+  clearUserLocalStorage(uid);
   await signOut(auth);
 }
 
@@ -303,31 +346,67 @@ export async function fetchUserCards(uid: string): Promise<CardDesignConfig[]> {
           ? raw.createdAt.toDate().toISOString()
           : updatedTs;
 
+      const rawPalette = raw.customPalette as Partial<ColorPalette> | undefined;
+      const sanitizedCustomPalette: ColorPalette | undefined = rawPalette
+        ? {
+            id: sanitizeText(String(rawPalette.id ?? 'custom'), 40),
+            name: sanitizeText(String(rawPalette.name ?? 'Custom Palette'), 60),
+            description: sanitizeText(String(rawPalette.description ?? ''), 140),
+            primary: sanitizeHexColor(String(rawPalette.primary ?? '#1E2D2A'), '#1E2D2A'),
+            secondary: sanitizeHexColor(String(rawPalette.secondary ?? '#5D7D74'), '#5D7D74'),
+            mutedText: sanitizeHexColor(String(rawPalette.mutedText ?? '#51605C'), '#51605C'),
+            gradientStart: sanitizeHexColor(String(rawPalette.gradientStart ?? '#FCFDFC'), '#FCFDFC'),
+            gradientEnd: sanitizeHexColor(String(rawPalette.gradientEnd ?? '#EDF2EF'), '#EDF2EF'),
+            borderColor: sanitizeHexColor(String(rawPalette.borderColor ?? '#D6E0DC'), '#D6E0DC'),
+            backGradientStart: sanitizeHexColor(String(rawPalette.backGradientStart ?? '#1E2D2A'), '#1E2D2A'),
+            backGradientEnd: sanitizeHexColor(String(rawPalette.backGradientEnd ?? '#2A3F3A'), '#2A3F3A'),
+            backText: sanitizeHexColor(String(rawPalette.backText ?? '#F4F7F5'), '#F4F7F5'),
+            backMutedText: sanitizeHexColor(String(rawPalette.backMutedText ?? '#ADC2BB'), '#ADC2BB'),
+            contrastRatio: sanitizeText(String(rawPalette.contrastRatio ?? '12.0:1'), 16),
+            ...(typeof rawPalette.isDarkFront === 'boolean'
+              ? {isDarkFront: rawPalette.isDarkFront}
+              : {}),
+          }
+        : undefined;
+
+      const dimensionId = VALID_DIMENSIONS.has(String(raw.dimensionId))
+        ? String(raw.dimensionId)
+        : 'eu-standard';
+      const layoutId = VALID_LAYOUTS.has(String(raw.layoutId))
+        ? (raw.layoutId as CardDesignConfig['layoutId'])
+        : 'minimal-split';
+      const fontPairingId = VALID_FONTS.has(String(raw.fontPairingId))
+        ? (raw.fontPairingId as CardDesignConfig['fontPairingId'])
+        : 'jakarta-dm';
+      const emblemId = VALID_EMBLEMS.has(String(raw.emblemId))
+        ? (raw.emblemId as CardDesignConfig['emblemId'])
+        : 'aperture';
+
       return {
-        id: String(raw.id ?? docSnap.id),
+        id: sanitizeCardId(String(raw.id ?? docSnap.id)),
         ownerId: String(raw.ownerId ?? uid),
-        title: String(raw.title ?? raw.data?.fullName ?? 'Untitled Card'),
+        title: sanitizeText(String(raw.title ?? raw.data?.fullName ?? 'Untitled Card'), 100),
         sourceType: raw.sourceType === 'redesigned' ? 'redesigned' : 'created',
         updatedAt: updatedTs,
         createdAt: createdTs,
         data: {
-          fullName: String(raw.data?.fullName ?? ''),
-          primaryRole: String(raw.data?.primaryRole ?? ''),
-          secondaryRole: String(raw.data?.secondaryRole ?? ''),
-          companyName: String(raw.data?.companyName ?? ''),
-          companyTagline: String(raw.data?.companyTagline ?? ''),
-          phone: String(raw.data?.phone ?? ''),
-          email: String(raw.data?.email ?? ''),
-          location: String(raw.data?.location ?? ''),
-          website: String(raw.data?.website ?? ''),
+          fullName: sanitizeText(String(raw.data?.fullName ?? ''), 60),
+          primaryRole: sanitizeText(String(raw.data?.primaryRole ?? ''), 60),
+          secondaryRole: sanitizeText(String(raw.data?.secondaryRole ?? ''), 60),
+          companyName: sanitizeText(String(raw.data?.companyName ?? ''), 50),
+          companyTagline: sanitizeText(String(raw.data?.companyTagline ?? ''), 70),
+          phone: sanitizeText(String(raw.data?.phone ?? ''), 50),
+          email: sanitizeText(String(raw.data?.email ?? ''), 80),
+          location: sanitizeText(String(raw.data?.location ?? ''), 60),
+          website: sanitizeText(String(raw.data?.website ?? ''), 80),
         },
-        paletteId: String(raw.paletteId ?? 'slate-sage'),
+        paletteId: sanitizeText(String(raw.paletteId ?? 'slate-sage'), 40),
         useCustomPalette: Boolean(raw.useCustomPalette),
-        customPalette: raw.customPalette as ColorPalette | undefined,
-        dimensionId: String(raw.dimensionId ?? 'eu-standard'),
-        layoutId: raw.layoutId ?? 'minimal-split',
-        fontPairingId: raw.fontPairingId ?? 'jakarta-dm',
-        emblemId: raw.emblemId ?? 'aperture',
+        customPalette: sanitizedCustomPalette,
+        dimensionId,
+        layoutId,
+        fontPairingId,
+        emblemId,
         backVariant: raw.backVariant === 'tonal' ? 'tonal' : 'inverse',
         includeQrOnBack: raw.includeQrOnBack !== false,
         qrMode: raw.qrMode === 'website' ? 'website' : 'vcard',
@@ -432,5 +511,102 @@ export async function deleteCardFromFirestore(cardId: string): Promise<void> {
     knownPersistedCardIds.delete(safeId);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+/**
+ * Permanently deletes the user's Firestore data (all owned cards + profile),
+ * wipes browser caches, and deletes the Firebase Authentication account.
+ * Performs re-authentication BEFORE deleting Firestore documents so cancelled
+ * or invalid re-authentication never causes partial data loss.
+ */
+export async function deleteUserAccount(
+  user: User,
+  passwordForReauth?: string,
+): Promise<void> {
+  const hasPasswordProvider = user.providerData.some(
+    (p) => p.providerId === 'password',
+  );
+  const hasGoogleProvider = user.providerData.some(
+    (p) => p.providerId === 'google.com',
+  );
+
+  // Step 1: Ensure recent authentication prior to mutating Firestore records
+  if (hasPasswordProvider && user.email) {
+    if (!passwordForReauth) {
+      throw new Error('Please enter your current password to confirm account deletion.');
+    }
+    const credential = EmailAuthProvider.credential(user.email, passwordForReauth);
+    await reauthenticateWithCredential(user, credential);
+  } else if (hasGoogleProvider) {
+    const lastSignInMs = user.metadata.lastSignInTime
+      ? Date.parse(user.metadata.lastSignInTime)
+      : 0;
+    const sessionAgeMs = Date.now() - lastSignInMs;
+    if (!lastSignInMs || sessionAgeMs > 180_000) {
+      await reauthenticateWithPopup(user, googleProvider);
+    }
+  }
+
+  // Step 2: Purge all Firestore records owned by the user while auth token is still valid
+  if (user.emailVerified) {
+    const cardsRef = collection(db, 'cards');
+    let hasMore = true;
+    while (hasMore) {
+      let snapshot;
+      try {
+        snapshot = await getDocs(
+          query(cardsRef, where('ownerId', '==', user.uid), limit(100)),
+        );
+      } catch (error) {
+        handleFirestoreError(error, OperationType.LIST, 'cards');
+      }
+
+      if (snapshot.empty) {
+        hasMore = false;
+        break;
+      }
+
+      const batch = writeBatch(db);
+      snapshot.docs.forEach((docSnap) => {
+        batch.delete(docSnap.ref);
+      });
+      try {
+        await batch.commit();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, 'cards');
+      }
+      hasMore = snapshot.size === 100;
+    }
+
+    const userDocPath = `users/${user.uid}`;
+    try {
+      await deleteDoc(doc(db, 'users', user.uid));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, userDocPath);
+    }
+  }
+
+  // Step 3: Clear all in-memory tracking & browser-local user data before deleting auth user
+  knownPersistedCardIds.clear();
+  inFlightProfileEnsure.clear();
+  clearUserLocalStorage(user.uid);
+
+  // Step 4: Permanently remove Firebase Auth account
+  try {
+    await deleteUser(user);
+  } catch (error) {
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      String((error as {code?: string}).code) === 'auth/requires-recent-login' &&
+      hasGoogleProvider
+    ) {
+      await reauthenticateWithPopup(user, googleProvider);
+      await deleteUser(user);
+      return;
+    }
+    throw error;
   }
 }

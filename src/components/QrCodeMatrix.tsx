@@ -48,7 +48,7 @@ export function buildQrPathData(value: string): {
 /**
  * Crisp, scannable vector QR code component rendered directly in React SVG.
  */
-export const QrCodeMatrix: React.FC<QrCodeMatrixProps> = ({
+export const QrCodeMatrix: React.FC<QrCodeMatrixProps> = React.memo(({
   value,
   foregroundColor,
   backgroundColor = '#FFFFFF',
@@ -77,4 +77,4 @@ export const QrCodeMatrix: React.FC<QrCodeMatrixProps> = ({
       </g>
     </svg>
   );
-};
+});

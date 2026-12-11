@@ -28,6 +28,7 @@ export const BrandMark: React.FC<BrandMarkProps> = ({
       <img
         src={customLogoDataUrl}
         alt="Brand logo"
+        decoding="async"
         style={{width: size, height: size}}
         className={`object-contain shrink-0 ${className}`}
       />

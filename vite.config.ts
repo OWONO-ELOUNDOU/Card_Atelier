@@ -33,6 +33,30 @@ export default defineConfig(() => {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id)) {
+              return 'vendor-react';
+            }
+            if (/\/node_modules\/(firebase|@firebase)\//.test(id)) {
+              return 'vendor-firebase';
+            }
+            if (/\/node_modules\/motion\//.test(id)) {
+              return 'vendor-motion';
+            }
+            if (/\/node_modules\/qrcode\//.test(id)) {
+              return 'vendor-qr';
+            }
+            if (/\/node_modules\/lucide-react\//.test(id)) {
+              return 'vendor-icons';
+            }
+            return undefined;
+          },
+        },
+      },
+    },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.

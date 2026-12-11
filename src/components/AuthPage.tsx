@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import {ArrowRight, Eye, EyeOff, Lock, Mail, User as UserIcon} from 'lucide-react';
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {CARD_DIMENSIONS, CURATED_PALETTES, STARTER_PRESETS} from '../data/palettes';
@@ -35,9 +35,27 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [honeypot, setHoneypot] = useState('');
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const [cooldownUntil, setCooldownUntil] = useState(0);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [isBusy, setIsBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (cooldownUntil <= Date.now()) {
+      setCooldownSeconds(0);
+      return;
+    }
+    const updateTimer = () => {
+      const remaining = Math.ceil((cooldownUntil - Date.now()) / 1000);
+      setCooldownSeconds(remaining > 0 ? remaining : 0);
+    };
+    updateTimer();
+    const id = window.setInterval(updateTimer, 500);
+    return () => window.clearInterval(id);
+  }, [cooldownUntil]);
 
   const previewConfig = STARTER_PRESETS[0];
   const previewPalette = CURATED_PALETTES[0];
@@ -49,14 +67,29 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     onSwitchMode(nextMode);
   };
 
+  const registerFailure = (message: string) => {
+    const nextCount = failedAttempts + 1;
+    setFailedAttempts(nextCount);
+    if (nextCount >= 3) {
+      const waitSec = Math.min(30, 5 * Math.pow(2, nextCount - 3));
+      setCooldownUntil(Date.now() + waitSec * 1000);
+    }
+    setErrorMsg(message);
+  };
+
   const handleGoogleAuth = async () => {
+    if (cooldownSeconds > 0) {
+      setErrorMsg(`Please wait ${cooldownSeconds}s before trying again.`);
+      return;
+    }
     setIsBusy(true);
     setErrorMsg(null);
     setInfoMsg(null);
     try {
       await signInWithGoogle();
+      setFailedAttempts(0);
     } catch (err) {
-      setErrorMsg(formatFirebaseAuthError(err));
+      registerFailure(formatFirebaseAuthError(err));
     } finally {
       setIsBusy(false);
     }
@@ -64,6 +97,15 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (honeypot.trim().length > 0) {
+      setErrorMsg('Request blocked by automated submission protection.');
+      return;
+    }
+    if (cooldownSeconds > 0) {
+      setErrorMsg(`Too many attempts. Please wait ${cooldownSeconds}s before retrying.`);
+      return;
+    }
+
     setIsBusy(true);
     setErrorMsg(null);
     setInfoMsg(null);
@@ -75,26 +117,32 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           setIsBusy(false);
           return;
         }
-        if (password.length < 6) {
-          setErrorMsg('Password must contain at least 6 characters.');
+        if (password.length < 8) {
+          setErrorMsg('Password must contain at least 8 characters.');
           setIsBusy(false);
           return;
         }
         await signUpWithEmail(fullName, businessName, email, password);
+        setFailedAttempts(0);
         setInfoMsg(
           'Account created. Check your inbox for a verification link to enable cloud synchronization.',
         );
       } else {
         await signInWithEmail(email, password);
+        setFailedAttempts(0);
       }
     } catch (err) {
-      setErrorMsg(formatFirebaseAuthError(err));
+      registerFailure(formatFirebaseAuthError(err));
     } finally {
       setIsBusy(false);
     }
   };
 
   const handleResetPassword = async () => {
+    if (cooldownSeconds > 0) {
+      setErrorMsg(`Please wait ${cooldownSeconds}s before requesting another reset.`);
+      return;
+    }
     if (!email.trim()) {
       setErrorMsg('Enter your email address above to receive password reset instructions.');
       return;
@@ -106,7 +154,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       await sendPasswordReset(email);
       setInfoMsg('Password reset link sent to your email address.');
     } catch (err) {
-      setErrorMsg(formatFirebaseAuthError(err));
+      registerFailure(formatFirebaseAuthError(err));
     } finally {
       setIsBusy(false);
     }
@@ -307,6 +355,20 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
                 {/* Email & Password Form */}
                 <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
+                  {/* Anti-bot honeypot field (hidden from human visitors) */}
+                  <div className="sr-only" aria-hidden="true">
+                    <label>
+                      Leave this field empty
+                      <input
+                        type="text"
+                        name="website_confirm"
+                        tabIndex={-1}
+                        autoComplete="off"
+                        value={honeypot}
+                        onChange={(e) => setHoneypot(e.target.value)}
+                      />
+                    </label>
+                  </div>
                   {mode === 'signup' && (
                     <>
                       <label className="flex flex-col gap-1">
@@ -393,7 +455,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                       <input
                         type={showPassword ? 'text' : 'password'}
                         required
-                        minLength={6}
+                        minLength={mode === 'signup' ? 8 : 6}
                         autoComplete={
                           mode === 'signup' ? 'new-password' : 'current-password'
                         }
@@ -401,7 +463,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder={
                           mode === 'signup'
-                            ? 'Minimum 6 characters'
+                            ? 'Minimum 8 characters'
                             : 'Enter your password'
                         }
                         className="w-full rounded-lg border border-[#DCE0E5] bg-[#FAFBFD] pl-9 pr-9 py-2.5 text-xs text-[#171A1D] focus:border-[#1E2D2A] focus:bg-white focus:outline-none transition-colors"
@@ -437,15 +499,17 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
                   <button
                     type="submit"
-                    disabled={isBusy}
+                    disabled={isBusy || cooldownSeconds > 0}
                     className="mt-1 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#1E2D2A] text-xs font-medium text-white hover:bg-[#2B3F3B] disabled:opacity-50 transition-colors cursor-pointer"
                   >
                     <span>
-                      {isBusy
-                        ? 'Please wait...'
-                        : mode === 'signup'
-                          ? 'Create Account'
-                          : 'Sign In'}
+                      {cooldownSeconds > 0
+                        ? `Wait ${cooldownSeconds}s...`
+                        : isBusy
+                          ? 'Please wait...'
+                          : mode === 'signup'
+                            ? 'Create Account'
+                            : 'Sign In'}
                     </span>
                     <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>

@@ -22,7 +22,7 @@ interface BusinessCardBackProps {
  * Renders the back face of the business card with harmonious brand signature
  * and an optional live scannable vector QR code.
  */
-export const BusinessCardBack: React.FC<BusinessCardBackProps> = ({
+export const BusinessCardBack: React.FC<BusinessCardBackProps> = React.memo(({
   config,
   palette,
   dimension,
@@ -201,4 +201,4 @@ export const BusinessCardBack: React.FC<BusinessCardBackProps> = ({
       )}
     </div>
   );
-};
+});

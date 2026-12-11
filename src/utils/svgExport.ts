@@ -5,7 +5,7 @@ import type {
   CardDimensionSpec,
   ColorPalette,
 } from '../types/card';
-import {escapeXml, isSafeRasterDataUrl} from './sanitization';
+import {escapeXml, isSafeRasterDataUrl, sanitizeHexColor} from './sanitization';
 import {getQrPayload} from './vcard';
 import {buildQrPathData} from '../components/QrCodeMatrix';
 
@@ -76,14 +76,21 @@ export function generateFrontCardSvg(
   const location = escapeXml(data.location);
   const website = escapeXml(data.website);
 
+  const safePrimary = sanitizeHexColor(palette.primary, '#1E2D2A');
+  const safeSecondary = sanitizeHexColor(palette.secondary, '#5D7D74');
+  const safeMuted = sanitizeHexColor(palette.mutedText, '#51605C');
+  const safeGradStart = sanitizeHexColor(palette.gradientStart, '#FCFDFC');
+  const safeGradEnd = sanitizeHexColor(palette.gradientEnd, '#EDF2EF');
+  const safeBorder = sanitizeHexColor(palette.borderColor, '#D6E0DC');
+
   const bgDef = config.subtleGradient
     ? `<linearGradient id="frontBg" x1="0" y1="0" x2="${W}" y2="${H}" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stop-color="${escapeXml(palette.gradientStart)}"/>
-        <stop offset="100%" stop-color="${escapeXml(palette.gradientEnd)}"/>
+        <stop offset="0%" stop-color="${safeGradStart}"/>
+        <stop offset="100%" stop-color="${safeGradEnd}"/>
       </linearGradient>`
     : `<linearGradient id="frontBg" x1="0" y1="0" x2="${W}" y2="${H}" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stop-color="${escapeXml(palette.gradientStart)}"/>
-        <stop offset="100%" stop-color="${escapeXml(palette.gradientStart)}"/>
+        <stop offset="0%" stop-color="${safeGradStart}"/>
+        <stop offset="100%" stop-color="${safeGradStart}"/>
       </linearGradient>`;
 
   const padX = Math.round(W * 0.075);
@@ -94,71 +101,71 @@ export function generateFrontCardSvg(
   if (config.layoutId === 'centered-editorial') {
     const cx = Math.round(W / 2);
     bodyMarkup = `
-      ${renderSvgLogoBlock(config, cx - 18, padY, 36, palette.primary, palette.secondary)}
-      <text x="${cx}" y="${padY + 58}" text-anchor="middle" fill="${escapeXml(palette.primary)}" font-family="${displayFont}" font-size="22" font-weight="600">${companyName}</text>
-      <text x="${cx}" y="${Math.round(H * 0.50)}" text-anchor="middle" fill="${escapeXml(palette.primary)}" font-family="${displayFont}" font-size="34" font-weight="600" letter-spacing="-0.6">${fullName}</text>
-      <text x="${cx}" y="${Math.round(H * 0.58)}" text-anchor="middle" fill="${escapeXml(palette.secondary)}" font-family="${bodyFont}" font-size="18" font-weight="500">${primaryRole}${secondaryRole ? ` · ${secondaryRole}` : ''}</text>
-      <line x1="${padX}" y1="${Math.round(H * 0.71)}" x2="${W - padX}" y2="${Math.round(H * 0.71)}" stroke="${escapeXml(palette.borderColor)}" stroke-width="1.4"/>
-      <text x="${cx}" y="${Math.round(H * 0.81)}" text-anchor="middle" fill="${escapeXml(palette.primary)}" font-family="${bodyFont}" font-size="16">${phone}   ·   ${email}</text>
-      <text x="${cx}" y="${Math.round(H * 0.89)}" text-anchor="middle" fill="${escapeXml(palette.mutedText)}" font-family="${bodyFont}" font-size="15">${location}   ·   ${website}</text>
+      ${renderSvgLogoBlock(config, cx - 18, padY, 36, safePrimary, safeSecondary)}
+      <text x="${cx}" y="${padY + 58}" text-anchor="middle" fill="${safePrimary}" font-family="${displayFont}" font-size="22" font-weight="600">${companyName}</text>
+      <text x="${cx}" y="${Math.round(H * 0.50)}" text-anchor="middle" fill="${safePrimary}" font-family="${displayFont}" font-size="34" font-weight="600" letter-spacing="-0.6">${fullName}</text>
+      <text x="${cx}" y="${Math.round(H * 0.58)}" text-anchor="middle" fill="${safeSecondary}" font-family="${bodyFont}" font-size="18" font-weight="500">${primaryRole}${secondaryRole ? ` · ${secondaryRole}` : ''}</text>
+      <line x1="${padX}" y1="${Math.round(H * 0.71)}" x2="${W - padX}" y2="${Math.round(H * 0.71)}" stroke="${safeBorder}" stroke-width="1.4"/>
+      <text x="${cx}" y="${Math.round(H * 0.81)}" text-anchor="middle" fill="${safePrimary}" font-family="${bodyFont}" font-size="16">${phone}   ·   ${email}</text>
+      <text x="${cx}" y="${Math.round(H * 0.89)}" text-anchor="middle" fill="${safeMuted}" font-family="${bodyFont}" font-size="15">${location}   ·   ${website}</text>
     `;
   } else if (config.layoutId === 'executive-column') {
     const splitX = Math.round(W * 0.48);
     bodyMarkup = `
-      ${renderSvgLogoBlock(config, padX, padY, 34, palette.primary, palette.secondary)}
-      <text x="${padX + 46}" y="${padY + 23}" fill="${escapeXml(palette.primary)}" font-family="${displayFont}" font-size="20" font-weight="600">${companyName}</text>
-      <text x="${padX}" y="${Math.round(H * 0.64)}" fill="${escapeXml(palette.primary)}" font-family="${displayFont}" font-size="32" font-weight="600" letter-spacing="-0.6">${fullName}</text>
-      <text x="${padX}" y="${Math.round(H * 0.73)}" fill="${escapeXml(palette.secondary)}" font-family="${bodyFont}" font-size="18" font-weight="500">${primaryRole}</text>
-      <text x="${padX}" y="${Math.round(H * 0.81)}" fill="${escapeXml(palette.mutedText)}" font-family="${bodyFont}" font-size="16">${secondaryRole}</text>
-      <line x1="${splitX}" y1="${padY}" x2="${splitX}" y2="${H - padY}" stroke="${escapeXml(palette.borderColor)}" stroke-width="1.4"/>
-      <text x="${splitX + 28}" y="${Math.round(H * 0.34)}" fill="${escapeXml(palette.primary)}" font-family="JetBrains Mono, monospace" font-size="16">${phone}</text>
-      <text x="${splitX + 28}" y="${Math.round(H * 0.49)}" fill="${escapeXml(palette.primary)}" font-family="${bodyFont}" font-size="16">${email}</text>
-      <text x="${splitX + 28}" y="${Math.round(H * 0.64)}" fill="${escapeXml(palette.mutedText)}" font-family="${bodyFont}" font-size="16">${location}</text>
-      <text x="${splitX + 28}" y="${Math.round(H * 0.79)}" fill="${escapeXml(palette.mutedText)}" font-family="${bodyFont}" font-size="16">${website}</text>
+      ${renderSvgLogoBlock(config, padX, padY, 34, safePrimary, safeSecondary)}
+      <text x="${padX + 46}" y="${padY + 23}" fill="${safePrimary}" font-family="${displayFont}" font-size="20" font-weight="600">${companyName}</text>
+      <text x="${padX}" y="${Math.round(H * 0.64)}" fill="${safePrimary}" font-family="${displayFont}" font-size="32" font-weight="600" letter-spacing="-0.6">${fullName}</text>
+      <text x="${padX}" y="${Math.round(H * 0.73)}" fill="${safeSecondary}" font-family="${bodyFont}" font-size="18" font-weight="500">${primaryRole}</text>
+      <text x="${padX}" y="${Math.round(H * 0.81)}" fill="${safeMuted}" font-family="${bodyFont}" font-size="16">${secondaryRole}</text>
+      <line x1="${splitX}" y1="${padY}" x2="${splitX}" y2="${H - padY}" stroke="${safeBorder}" stroke-width="1.4"/>
+      <text x="${splitX + 28}" y="${Math.round(H * 0.34)}" fill="${safePrimary}" font-family="JetBrains Mono, monospace" font-size="16">${phone}</text>
+      <text x="${splitX + 28}" y="${Math.round(H * 0.49)}" fill="${safePrimary}" font-family="${bodyFont}" font-size="16">${email}</text>
+      <text x="${splitX + 28}" y="${Math.round(H * 0.64)}" fill="${safeMuted}" font-family="${bodyFont}" font-size="16">${location}</text>
+      <text x="${splitX + 28}" y="${Math.round(H * 0.79)}" fill="${safeMuted}" font-family="${bodyFont}" font-size="16">${website}</text>
     `;
   } else if (config.layoutId === 'architectural') {
     bodyMarkup = `
-      ${renderSvgLogoBlock(config, padX, padY, 36, palette.primary, palette.secondary)}
-      <text x="${padX + 48}" y="${padY + 21}" fill="${escapeXml(palette.primary)}" font-family="${displayFont}" font-size="22" font-weight="600">${companyName}</text>
-      <text x="${padX + 48}" y="${padY + 41}" fill="${escapeXml(palette.mutedText)}" font-family="${bodyFont}" font-size="13">${companyTagline}</text>
-      <line x1="${padX}" y1="${Math.round(H * 0.56)}" x2="${W - padX}" y2="${Math.round(H * 0.56)}" stroke="${escapeXml(palette.borderColor)}" stroke-width="1.4"/>
-      <text x="${padX}" y="${Math.round(H * 0.69)}" fill="${escapeXml(palette.primary)}" font-family="${displayFont}" font-size="32" font-weight="600" letter-spacing="-0.6">${fullName}</text>
-      <text x="${padX}" y="${Math.round(H * 0.78)}" fill="${escapeXml(palette.secondary)}" font-family="${bodyFont}" font-size="18" font-weight="500">${primaryRole}</text>
-      <text x="${padX}" y="${Math.round(H * 0.86)}" fill="${escapeXml(palette.mutedText)}" font-family="${bodyFont}" font-size="16">${secondaryRole}</text>
-      <text x="${W - padX}" y="${Math.round(H * 0.67)}" text-anchor="end" fill="${escapeXml(palette.primary)}" font-family="JetBrains Mono, monospace" font-size="15">${phone}</text>
-      <text x="${W - padX}" y="${Math.round(H * 0.75)}" text-anchor="end" fill="${escapeXml(palette.primary)}" font-family="${bodyFont}" font-size="16">${email}</text>
-      <text x="${W - padX}" y="${Math.round(H * 0.83)}" text-anchor="end" fill="${escapeXml(palette.mutedText)}" font-family="${bodyFont}" font-size="15">${location}</text>
-      <text x="${W - padX}" y="${Math.round(H * 0.91)}" text-anchor="end" fill="${escapeXml(palette.mutedText)}" font-family="${bodyFont}" font-size="15">${website}</text>
+      ${renderSvgLogoBlock(config, padX, padY, 36, safePrimary, safeSecondary)}
+      <text x="${padX + 48}" y="${padY + 21}" fill="${safePrimary}" font-family="${displayFont}" font-size="22" font-weight="600">${companyName}</text>
+      <text x="${padX + 48}" y="${padY + 41}" fill="${safeMuted}" font-family="${bodyFont}" font-size="13">${companyTagline}</text>
+      <line x1="${padX}" y1="${Math.round(H * 0.56)}" x2="${W - padX}" y2="${Math.round(H * 0.56)}" stroke="${safeBorder}" stroke-width="1.4"/>
+      <text x="${padX}" y="${Math.round(H * 0.69)}" fill="${safePrimary}" font-family="${displayFont}" font-size="32" font-weight="600" letter-spacing="-0.6">${fullName}</text>
+      <text x="${padX}" y="${Math.round(H * 0.78)}" fill="${safeSecondary}" font-family="${bodyFont}" font-size="18" font-weight="500">${primaryRole}</text>
+      <text x="${padX}" y="${Math.round(H * 0.86)}" fill="${safeMuted}" font-family="${bodyFont}" font-size="16">${secondaryRole}</text>
+      <text x="${W - padX}" y="${Math.round(H * 0.67)}" text-anchor="end" fill="${safePrimary}" font-family="JetBrains Mono, monospace" font-size="15">${phone}</text>
+      <text x="${W - padX}" y="${Math.round(H * 0.75)}" text-anchor="end" fill="${safePrimary}" font-family="${bodyFont}" font-size="16">${email}</text>
+      <text x="${W - padX}" y="${Math.round(H * 0.83)}" text-anchor="end" fill="${safeMuted}" font-family="${bodyFont}" font-size="15">${location}</text>
+      <text x="${W - padX}" y="${Math.round(H * 0.91)}" text-anchor="end" fill="${safeMuted}" font-family="${bodyFont}" font-size="15">${website}</text>
     `;
   } else {
     const col2X = Math.round(W * 0.52);
     const contactY = Math.round(H * 0.68);
     bodyMarkup = `
-      <text x="${padX}" y="${padY + 34}" fill="${escapeXml(palette.primary)}" font-family="${displayFont}" font-size="34" font-weight="600" letter-spacing="-0.8">${fullName}</text>
-      <text x="${padX}" y="${padY + 68}" fill="${escapeXml(palette.secondary)}" font-family="${bodyFont}" font-size="19" font-weight="500">${primaryRole}</text>
-      <text x="${padX}" y="${padY + 94}" fill="${escapeXml(palette.mutedText)}" font-family="${bodyFont}" font-size="18">${secondaryRole}</text>
-      ${renderSvgLogoBlock(config, W - padX - 34, padY, 34, palette.primary, palette.secondary)}
-      <text x="${W - padX - 46}" y="${padY + 21}" text-anchor="end" fill="${escapeXml(palette.primary)}" font-family="${displayFont}" font-size="22" font-weight="600">${companyName}</text>
-      <text x="${W - padX - 46}" y="${padY + 42}" text-anchor="end" fill="${escapeXml(palette.mutedText)}" font-family="${bodyFont}" font-size="13">${companyTagline}</text>
-      <line x1="${padX}" y1="${Math.round(H * 0.54)}" x2="${W - padX}" y2="${Math.round(H * 0.54)}" stroke="${escapeXml(palette.borderColor)}" stroke-width="1.4"/>
+      <text x="${padX}" y="${padY + 34}" fill="${safePrimary}" font-family="${displayFont}" font-size="34" font-weight="600" letter-spacing="-0.8">${fullName}</text>
+      <text x="${padX}" y="${padY + 68}" fill="${safeSecondary}" font-family="${bodyFont}" font-size="19" font-weight="500">${primaryRole}</text>
+      <text x="${padX}" y="${padY + 94}" fill="${safeMuted}" font-family="${bodyFont}" font-size="18">${secondaryRole}</text>
+      ${renderSvgLogoBlock(config, W - padX - 34, padY, 34, safePrimary, safeSecondary)}
+      <text x="${W - padX - 46}" y="${padY + 21}" text-anchor="end" fill="${safePrimary}" font-family="${displayFont}" font-size="22" font-weight="600">${companyName}</text>
+      <text x="${W - padX - 46}" y="${padY + 42}" text-anchor="end" fill="${safeMuted}" font-family="${bodyFont}" font-size="13">${companyTagline}</text>
+      <line x1="${padX}" y1="${Math.round(H * 0.54)}" x2="${W - padX}" y2="${Math.round(H * 0.54)}" stroke="${safeBorder}" stroke-width="1.4"/>
       <g transform="translate(${padX}, ${contactY})">
-        <path d="M16.5 12.69v2.25a1.5 1.5 0 0 1-1.635 1.5 14.84 14.84 0 0 1-6.472-2.303 14.62 14.62 0 0 1-4.5-4.5A14.84 14.84 0 0 1 1.59 3.105 1.5 1.5 0 0 1 3.082 1.5h2.25a1.5 1.5 0 0 1 1.5 1.29c.095.72.27 1.428.525 2.108a1.5 1.5 0 0 1-.338 1.582l-.952.953a12 12 0 0 0 4.5 4.5l.953-.952a1.5 1.5 0 0 1 1.582-.338c.68.255 1.388.43 2.108.525a1.5 1.5 0 0 1 1.29 1.522Z" stroke="${escapeXml(palette.secondary)}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-        <text x="28" y="14" fill="${escapeXml(palette.primary)}" font-family="JetBrains Mono, monospace" font-size="16">${phone}</text>
+        <path d="M16.5 12.69v2.25a1.5 1.5 0 0 1-1.635 1.5 14.84 14.84 0 0 1-6.472-2.303 14.62 14.62 0 0 1-4.5-4.5A14.84 14.84 0 0 1 1.59 3.105 1.5 1.5 0 0 1 3.082 1.5h2.25a1.5 1.5 0 0 1 1.5 1.29c.095.72.27 1.428.525 2.108a1.5 1.5 0 0 1-.338 1.582l-.952.953a12 12 0 0 0 4.5 4.5l.953-.952a1.5 1.5 0 0 1 1.582-.338c.68.255 1.388.43 2.108.525a1.5 1.5 0 0 1 1.29 1.522Z" stroke="${safeSecondary}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        <text x="28" y="14" fill="${safePrimary}" font-family="JetBrains Mono, monospace" font-size="16">${phone}</text>
       </g>
       <g transform="translate(${col2X}, ${contactY})">
-        <rect x="1.5" y="3" width="15" height="12" rx="2" stroke="${escapeXml(palette.secondary)}" stroke-width="1.5" fill="none"/>
-        <path d="M2 4.5L9 9.5L16 4.5" stroke="${escapeXml(palette.secondary)}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-        <text x="28" y="14" fill="${escapeXml(palette.primary)}" font-family="${bodyFont}" font-size="17">${email}</text>
+        <rect x="1.5" y="3" width="15" height="12" rx="2" stroke="${safeSecondary}" stroke-width="1.5" fill="none"/>
+        <path d="M2 4.5L9 9.5L16 4.5" stroke="${safeSecondary}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        <text x="28" y="14" fill="${safePrimary}" font-family="${bodyFont}" font-size="17">${email}</text>
       </g>
       <g transform="translate(${padX}, ${contactY + 48})">
-        <path d="M15 7.5c0 4.5-6 9-6 9s-6-4.5-6-9a6 6 0 0 1 12 0Z" stroke="${escapeXml(palette.secondary)}" stroke-width="1.5" fill="none"/>
-        <circle cx="9" cy="7.5" r="2" stroke="${escapeXml(palette.secondary)}" stroke-width="1.5" fill="none"/>
-        <text x="28" y="14" fill="${escapeXml(palette.mutedText)}" font-family="${bodyFont}" font-size="17">${location}</text>
+        <path d="M15 7.5c0 4.5-6 9-6 9s-6-4.5-6-9a6 6 0 0 1 12 0Z" stroke="${safeSecondary}" stroke-width="1.5" fill="none"/>
+        <circle cx="9" cy="7.5" r="2" stroke="${safeSecondary}" stroke-width="1.5" fill="none"/>
+        <text x="28" y="14" fill="${safeMuted}" font-family="${bodyFont}" font-size="17">${location}</text>
       </g>
       <g transform="translate(${col2X}, ${contactY + 48})">
-        <circle cx="9" cy="9" r="7.5" stroke="${escapeXml(palette.secondary)}" stroke-width="1.5" fill="none"/>
-        <path d="M1.5 9h15M9 1.5a11.5 11.5 0 0 1 3 7.5 11.5 11.5 0 0 1-3 7.5 11.5 11.5 0 0 1-3-7.5 11.5 11.5 0 0 1 3-7.5Z" stroke="${escapeXml(palette.secondary)}" stroke-width="1.5" fill="none"/>
-        <text x="28" y="14" fill="${escapeXml(palette.mutedText)}" font-family="${bodyFont}" font-size="17">${website}</text>
+        <circle cx="9" cy="9" r="7.5" stroke="${safeSecondary}" stroke-width="1.5" fill="none"/>
+        <path d="M1.5 9h15M9 1.5a11.5 11.5 0 0 1 3 7.5 11.5 11.5 0 0 1-3 7.5 11.5 11.5 0 0 1-3-7.5 11.5 11.5 0 0 1 3-7.5Z" stroke="${safeSecondary}" stroke-width="1.5" fill="none"/>
+        <text x="28" y="14" fill="${safeMuted}" font-family="${bodyFont}" font-size="17">${website}</text>
       </g>
     `;
   }
@@ -167,7 +174,7 @@ export function generateFrontCardSvg(
 <svg width="${dimension.widthMm}mm" height="${dimension.heightMm}mm" viewBox="0 0 ${W} ${H}" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>${bgDef}</defs>
   <rect width="${W}" height="${H}" fill="url(#frontBg)"/>
-  <circle cx="${W - 40}" cy="40" r="165" fill="${escapeXml(palette.secondary)}" fill-opacity="0.06"/>
+  <circle cx="${W - 40}" cy="40" r="165" fill="${safeSecondary}" fill-opacity="0.06"/>
   ${bodyMarkup}
 </svg>`;
 }
@@ -190,27 +197,44 @@ export function generateBackCardSvg(
   const bodyFont = escapeXml(fontPair.bodyFamily);
 
   const isInverse = config.backVariant === 'inverse';
-  const bgStart = isInverse ? palette.backGradientStart : palette.gradientStart;
-  const bgEnd = config.subtleGradient
-    ? isInverse
-      ? palette.backGradientEnd
-      : palette.gradientEnd
-    : bgStart;
+  const bgStart = sanitizeHexColor(
+    isInverse ? palette.backGradientStart : palette.gradientStart,
+    '#1E2D2A',
+  );
+  const bgEnd = sanitizeHexColor(
+    config.subtleGradient
+      ? isInverse
+        ? palette.backGradientEnd
+        : palette.gradientEnd
+      : bgStart,
+    '#2A3F3A',
+  );
 
-  const mainText = isInverse ? palette.backText : palette.primary;
-  const mutedText = isInverse ? palette.backMutedText : palette.mutedText;
-  const accentMark = isInverse
-    ? palette.isDarkFront
-      ? palette.secondary
-      : palette.backMutedText
-    : palette.secondary;
+  const mainText = sanitizeHexColor(
+    isInverse ? palette.backText : palette.primary,
+    '#F4F7F5',
+  );
+  const mutedText = sanitizeHexColor(
+    isInverse ? palette.backMutedText : palette.mutedText,
+    '#ADC2BB',
+  );
+  const accentMark = sanitizeHexColor(
+    isInverse
+      ? palette.isDarkFront
+        ? palette.secondary
+        : palette.backMutedText
+      : palette.secondary,
+    '#5D7D74',
+  );
 
-  const qrForeground =
+  const qrForeground = sanitizeHexColor(
     palette.isDarkFront && isInverse
       ? '#192127'
       : isInverse
         ? palette.backGradientStart
-        : palette.primary;
+        : palette.primary,
+    '#1E2D2A',
+  );
 
   const {data} = config;
   const companyName = escapeXml(data.companyName || 'Company');
@@ -230,12 +254,14 @@ export function generateBackCardSvg(
     const boxX = W - Math.round(W * 0.085) - boxSize;
     const boxY = Math.round((H - boxSize) / 2) - 10;
 
+    const safeQrBorder = sanitizeHexColor(palette.borderColor, '#D6E0DC');
+
     qrSection = `
-      <rect x="${boxX}" y="${boxY}" width="${boxSize}" height="${boxSize}" rx="14" fill="#FFFFFF" stroke="${escapeXml(palette.borderColor)}" stroke-opacity="0.35"/>
+      <rect x="${boxX}" y="${boxY}" width="${boxSize}" height="${boxSize}" rx="14" fill="#FFFFFF" stroke="${safeQrBorder}" stroke-opacity="0.35"/>
       <g transform="translate(${boxX + 14}, ${boxY + 14}) scale(${scale.toFixed(4)})">
-        <path d="${pathData}" fill="${escapeXml(qrForeground)}"/>
+        <path d="${pathData}" fill="${qrForeground}"/>
       </g>
-      <text x="${boxX + Math.round(boxSize / 2)}" y="${boxY + boxSize + 26}" text-anchor="middle" fill="${escapeXml(mutedText)}" font-family="${bodyFont}" font-size="14" font-weight="500">${scanLabel}</text>
+      <text x="${boxX + Math.round(boxSize / 2)}" y="${boxY + boxSize + 26}" text-anchor="middle" fill="${mutedText}" font-family="${bodyFont}" font-size="14" font-weight="500">${scanLabel}</text>
     `;
   }
 

@@ -3,20 +3,24 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {Cloud, Printer, User as UserIcon} from 'lucide-react';
 import {onAuthStateChanged, type User} from 'firebase/auth';
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
-import {AccountModal} from './components/AccountModal';
 import {AuthPage} from './components/AuthPage';
 import {BusinessCardBack} from './components/BusinessCardBack';
 import {BusinessCardFront} from './components/BusinessCardFront';
-import {CardLibraryView} from './components/CardLibraryView';
 import {CustomizerPanel} from './components/CustomizerPanel';
 import {InteractiveCardStage} from './components/InteractiveCardStage';
-import {PrintSheetView} from './components/PrintSheetView';
 import {ProtectedRoute} from './components/ProtectedRoute';
-import {UploadRedesignView} from './components/UploadRedesignView';
 import {
   CARD_DIMENSIONS,
   CURATED_PALETTES,
@@ -25,6 +29,7 @@ import {
 } from './data/palettes';
 import {auth} from './firebase';
 import {
+  clearUserLocalStorage,
   deleteCardFromFirestore,
   ensureUserProfile,
   fetchUserCards,
@@ -41,7 +46,6 @@ import type {
   UserProfileData,
   WorkspaceTab,
 } from './types/card';
-import {downloadSvgAsHighResPng} from './utils/pngExport';
 import {
   type AppRoute,
   isAuthRoute,
@@ -53,10 +57,42 @@ import {
   TAB_TO_ROUTE,
 } from './utils/routing';
 import {sanitizeFilename} from './utils/sanitization';
-import {generateBackCardSvg, generateFrontCardSvg} from './utils/svgExport';
-import {buildVCardPayload, downloadTextFile} from './utils/vcard';
+
+const AccountModal = lazy(() =>
+  import('./components/AccountModal').then((m) => ({default: m.AccountModal})),
+);
+const UploadRedesignView = lazy(() =>
+  import('./components/UploadRedesignView').then((m) => ({
+    default: m.UploadRedesignView,
+  })),
+);
+const CardLibraryView = lazy(() =>
+  import('./components/CardLibraryView').then((m) => ({
+    default: m.CardLibraryView,
+  })),
+);
+const PrintSheetView = lazy(() =>
+  import('./components/PrintSheetView').then((m) => ({
+    default: m.PrintSheetView,
+  })),
+);
 
 const LIBRARY_STORAGE_PREFIX = 'card_atelier_library_v2_';
+
+const WorkspaceViewFallback: React.FC = () => (
+  <div
+    className="min-h-[340px] rounded-2xl border border-[#E2E6EA] bg-white p-8 flex items-center justify-center"
+    role="status"
+    aria-live="polite"
+  >
+    <div className="flex flex-col items-center gap-3">
+      <div className="w-7 h-7 rounded-full border-2 border-[#DCE0E5] border-t-[#1E2D2A] animate-spin" />
+      <span className="text-xs font-medium text-[#5A626A]">
+        Loading workspace...
+      </span>
+    </div>
+  </div>
+);
 
 interface PersistedLibrary {
   cards: CardDesignConfig[];
@@ -134,6 +170,18 @@ export default function App() {
 
   const syncTimerRef = useRef<number | null>(null);
   const skipNextAutoSyncRef = useRef<boolean>(false);
+  const isDeletingAccountRef = useRef<boolean>(false);
+  const lastSyncedSnapshotRef = useRef<Map<string, string>>(new Map());
+
+  const handleBeforeAccountDelete = useCallback(() => {
+    isDeletingAccountRef.current = true;
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    lastSyncedSnapshotRef.current.clear();
+    setCloudBannerError(null);
+  }, []);
 
   const navigateTo = useCallback((route: AppRoute, replace = false) => {
     setCurrentRoute(route);
@@ -184,14 +232,39 @@ export default function App() {
     }
   }, [authReady, currentUser, currentRoute, intendedRoute, navigateTo]);
 
-  // Keep page title synchronized with active route for SEO and accessibility
+  // Keep page title, robots directive, and canonical URL synchronized with active route for SEO
   useEffect(() => {
+    const isPublicAuth = currentRoute === '/signin' || currentRoute === '/signup';
     if (currentRoute === '/signin') {
       document.title = 'Sign In · Card Atelier';
     } else if (currentRoute === '/signup') {
       document.title = 'Create Account · Card Atelier';
     } else if (isProtectedRoute(currentRoute)) {
       document.title = `${ROUTE_LABELS[currentRoute]} · Card Atelier`;
+    }
+
+    const robotsMeta = document.querySelector('meta[name="robots"]');
+    if (robotsMeta) {
+      robotsMeta.setAttribute(
+        'content',
+        isPublicAuth ? 'index, follow' : 'noindex, nofollow',
+      );
+    }
+
+    const canonicalUrl = `${window.location.origin}${currentRoute}`;
+    let canonicalLink = document.querySelector(
+      'link[rel="canonical"]',
+    ) as HTMLLinkElement | null;
+    if (!canonicalLink) {
+      canonicalLink = document.createElement('link');
+      canonicalLink.setAttribute('rel', 'canonical');
+      document.head.appendChild(canonicalLink);
+    }
+    canonicalLink.setAttribute('href', canonicalUrl);
+
+    const ogUrlMeta = document.querySelector('meta[property="og:url"]');
+    if (ogUrlMeta) {
+      ogUrlMeta.setAttribute('content', canonicalUrl);
     }
   }, [currentRoute]);
 
@@ -227,6 +300,13 @@ export default function App() {
       setCloudBannerError(null);
 
       if (!user) {
+        if (syncTimerRef.current !== null) {
+          window.clearTimeout(syncTimerRef.current);
+          syncTimerRef.current = null;
+        }
+        isDeletingAccountRef.current = false;
+        lastSyncedSnapshotRef.current.clear();
+        clearUserLocalStorage();
         const defaults = getDefaultLibraryState();
         skipNextAutoSyncRef.current = true;
         setUserProfile(null);
@@ -238,6 +318,7 @@ export default function App() {
         return;
       }
 
+      isDeletingAccountRef.current = false;
       const cached = loadUserLibraryState(user.uid);
       skipNextAutoSyncRef.current = true;
       setCards(cached.cards);
@@ -262,6 +343,10 @@ export default function App() {
         setUserProfile(profile);
 
         if (cloudCards.length > 0) {
+          lastSyncedSnapshotRef.current.clear();
+          cloudCards.forEach((c) => {
+            lastSyncedSnapshotRef.current.set(c.id, JSON.stringify(c));
+          });
           skipNextAutoSyncRef.current = true;
           setCards(cloudCards);
           setActiveCardId(cloudCards[0].id);
@@ -274,6 +359,10 @@ export default function App() {
             updatedAt: new Date().toISOString(),
           };
           await saveCardToFirestore(user.uid, initialCard);
+          lastSyncedSnapshotRef.current.set(
+            initialCard.id,
+            JSON.stringify(initialCard),
+          );
           skipNextAutoSyncRef.current = true;
           setCards([initialCard]);
           setActiveCardId(initialCard.id);
@@ -288,9 +377,9 @@ export default function App() {
     return unsubscribe;
   }, []);
 
-  // Persist locally in user-scoped offline cache when authenticated
+  // Persist locally in user-scoped offline cache when authenticated (skipped during deletion)
   useEffect(() => {
-    if (!currentUser) return;
+    if (!currentUser || isDeletingAccountRef.current) return;
     try {
       const payload: PersistedLibrary = {cards, activeCardId};
       window.localStorage.setItem(
@@ -302,9 +391,14 @@ export default function App() {
     }
   }, [cards, activeCardId, currentUser]);
 
-  // Debounced Firestore sync when authenticated & verified
+  // Debounced Firestore sync when authenticated & verified (skips no-op card switches)
   useEffect(() => {
-    if (!authReady || !currentUser || !currentUser.emailVerified) {
+    if (
+      !authReady ||
+      !currentUser ||
+      !currentUser.emailVerified ||
+      isDeletingAccountRef.current
+    ) {
       return;
     }
 
@@ -313,20 +407,31 @@ export default function App() {
       return;
     }
 
+    const cardToSync = activeConfig;
+    const serialized = JSON.stringify(cardToSync);
+    if (lastSyncedSnapshotRef.current.get(cardToSync.id) === serialized) {
+      return;
+    }
+
     if (syncTimerRef.current !== null) {
       window.clearTimeout(syncTimerRef.current);
     }
 
-    const cardToSync = activeConfig;
     const uid = currentUser.uid;
 
     syncTimerRef.current = window.setTimeout(async () => {
+      if (isDeletingAccountRef.current) return;
       setIsSyncingCloud(true);
       try {
         await saveCardToFirestore(uid, cardToSync);
+        lastSyncedSnapshotRef.current.set(cardToSync.id, serialized);
         setCloudBannerError(null);
       } catch {
-        setCloudBannerError('Cloud save paused. Check connection or verification.');
+        if (!isDeletingAccountRef.current) {
+          setCloudBannerError(
+            'Cloud save paused. Check connection or verification.',
+          );
+        }
       } finally {
         setIsSyncingCloud(false);
       }
@@ -351,10 +456,13 @@ export default function App() {
   );
 
   const persistCardImmediately = async (card: CardDesignConfig) => {
-    if (!currentUser || !currentUser.emailVerified) return;
+    if (!currentUser || !currentUser.emailVerified || isDeletingAccountRef.current) {
+      return;
+    }
     setIsSyncingCloud(true);
     try {
       await saveCardToFirestore(currentUser.uid, card);
+      lastSyncedSnapshotRef.current.set(card.id, JSON.stringify(card));
     } catch {
       setCloudBannerError('Could not save card to cloud.');
     } finally {
@@ -362,7 +470,11 @@ export default function App() {
     }
   };
 
-  const handleExportFrontSvg = () => {
+  const handleExportFrontSvg = async () => {
+    const [{generateFrontCardSvg}, {downloadTextFile}] = await Promise.all([
+      import('./utils/svgExport'),
+      import('./utils/vcard'),
+    ]);
     const svg = generateFrontCardSvg(
       activeConfig,
       activePalette,
@@ -376,7 +488,11 @@ export default function App() {
     );
   };
 
-  const handleExportBackSvg = () => {
+  const handleExportBackSvg = async () => {
+    const [{generateBackCardSvg}, {downloadTextFile}] = await Promise.all([
+      import('./utils/svgExport'),
+      import('./utils/vcard'),
+    ]);
     const svg = generateBackCardSvg(
       activeConfig,
       activePalette,
@@ -393,6 +509,11 @@ export default function App() {
   const handleExportFrontPng = async () => {
     setIsExportingPng(true);
     try {
+      const [{generateFrontCardSvg}, {downloadSvgAsHighResPng}] =
+        await Promise.all([
+          import('./utils/svgExport'),
+          import('./utils/pngExport'),
+        ]);
       const svg = generateFrontCardSvg(
         activeConfig,
         activePalette,
@@ -412,6 +533,11 @@ export default function App() {
   const handleExportBackPng = async () => {
     setIsExportingPng(true);
     try {
+      const [{generateBackCardSvg}, {downloadSvgAsHighResPng}] =
+        await Promise.all([
+          import('./utils/svgExport'),
+          import('./utils/pngExport'),
+        ]);
       const svg = generateBackCardSvg(
         activeConfig,
         activePalette,
@@ -428,7 +554,8 @@ export default function App() {
     }
   };
 
-  const handleDownloadVCard = () => {
+  const handleDownloadVCard = async () => {
+    const {buildVCardPayload, downloadTextFile} = await import('./utils/vcard');
     const vcard = buildVCardPayload(activeConfig.data);
     const slug = sanitizeFilename(activeConfig.data.fullName);
     downloadTextFile(vcard, `${slug}.vcf`, 'text/vcard;charset=utf-8');
@@ -487,6 +614,7 @@ export default function App() {
   const handleDeleteCard = async (id: string) => {
     if (cards.length <= 1) return;
     const remaining = cards.filter((c) => c.id !== id);
+    lastSyncedSnapshotRef.current.delete(id);
     setCards(remaining);
     if (activeCardId === id) {
       setActiveCardId(remaining[0].id);
@@ -786,55 +914,61 @@ export default function App() {
             )}
 
             {workspaceTab === 'redesign' && (
-              <UploadRedesignView
-                config={activeConfig}
-                palette={activePalette}
-                dimension={activeDimension}
-                uploadedAnalysis={uploadedAnalysis}
-                onAnalysisReady={setUploadedAnalysis}
-                onApplyPalette={handleApplyRedesignedPalette}
-                onUpdateData={handleUpdateDataFromUpload}
-                onOpenStudio={() => setWorkspaceTab('studio')}
-              />
+              <Suspense fallback={<WorkspaceViewFallback />}>
+                <UploadRedesignView
+                  config={activeConfig}
+                  palette={activePalette}
+                  dimension={activeDimension}
+                  uploadedAnalysis={uploadedAnalysis}
+                  onAnalysisReady={setUploadedAnalysis}
+                  onApplyPalette={handleApplyRedesignedPalette}
+                  onUpdateData={handleUpdateDataFromUpload}
+                  onOpenStudio={() => setWorkspaceTab('studio')}
+                />
+              </Suspense>
             )}
 
             {workspaceTab === 'library' && (
-              <CardLibraryView
-                cards={cards}
-                activeCardId={activeConfig.id}
-                user={currentUser}
-                isSyncing={isSyncingCloud}
-                onSelectCard={(id) => {
-                  setActiveCardId(id);
-                  setWorkspaceTab('studio');
-                }}
-                onCreateBlankCard={handleCreateBlankCard}
-                onStartRedesignUpload={() => setWorkspaceTab('redesign')}
-                onDuplicateCard={handleDuplicateCard}
-                onDeleteCard={(id) => void handleDeleteCard(id)}
-                onLoadTemplate={handleLoadTemplate}
-                onOpenAccount={() => setIsAccountModalOpen(true)}
-              />
+              <Suspense fallback={<WorkspaceViewFallback />}>
+                <CardLibraryView
+                  cards={cards}
+                  activeCardId={activeConfig.id}
+                  user={currentUser}
+                  isSyncing={isSyncingCloud}
+                  onSelectCard={(id) => {
+                    setActiveCardId(id);
+                    setWorkspaceTab('studio');
+                  }}
+                  onCreateBlankCard={handleCreateBlankCard}
+                  onStartRedesignUpload={() => setWorkspaceTab('redesign')}
+                  onDuplicateCard={handleDuplicateCard}
+                  onDeleteCard={(id) => void handleDeleteCard(id)}
+                  onLoadTemplate={handleLoadTemplate}
+                  onOpenAccount={() => setIsAccountModalOpen(true)}
+                />
+              </Suspense>
             )}
 
             {workspaceTab === 'print' && (
-              <PrintSheetView
-                config={activeConfig}
-                palette={activePalette}
-                dimension={activeDimension}
-                printMode={printMode}
-                onPrintModeChange={setPrintMode}
-                showCropMarks={showCropMarks}
-                onToggleCropMarks={() => setShowCropMarks((prev) => !prev)}
-                onSelectDimension={(dimensionId) =>
-                  updateActiveCard((prev) => ({...prev, dimensionId}))
-                }
-                onExportFrontSvg={handleExportFrontSvg}
-                onExportBackSvg={handleExportBackSvg}
-                onExportFrontPng={handleExportFrontPng}
-                onExportBackPng={handleExportBackPng}
-                onPrint={handlePrint}
-              />
+              <Suspense fallback={<WorkspaceViewFallback />}>
+                <PrintSheetView
+                  config={activeConfig}
+                  palette={activePalette}
+                  dimension={activeDimension}
+                  printMode={printMode}
+                  onPrintModeChange={setPrintMode}
+                  showCropMarks={showCropMarks}
+                  onToggleCropMarks={() => setShowCropMarks((prev) => !prev)}
+                  onSelectDimension={(dimensionId) =>
+                    updateActiveCard((prev) => ({...prev, dimensionId}))
+                  }
+                  onExportFrontSvg={handleExportFrontSvg}
+                  onExportBackSvg={handleExportBackSvg}
+                  onExportFrontPng={handleExportFrontPng}
+                  onExportBackPng={handleExportBackPng}
+                  onPrint={handlePrint}
+                />
+              </Suspense>
             )}
           </motion.div>
         </AnimatePresence>
@@ -873,15 +1007,20 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Account Settings & Sign-Out Modal */}
-      <AccountModal
-        isOpen={isAccountModalOpen}
-        onClose={() => setIsAccountModalOpen(false)}
-        user={currentUser}
-        profile={userProfile}
-        savedCardsCount={cards.length}
-        onProfileUpdated={setUserProfile}
-      />
+      {/* Account Settings, Sign-Out & Account Deletion Modal */}
+      {isAccountModalOpen && (
+        <Suspense fallback={null}>
+          <AccountModal
+            isOpen={isAccountModalOpen}
+            onClose={() => setIsAccountModalOpen(false)}
+            user={currentUser}
+            profile={userProfile}
+            savedCardsCount={cards.length}
+            onProfileUpdated={setUserProfile}
+            onBeforeAccountDelete={handleBeforeAccountDelete}
+          />
+        </Suspense>
+      )}
 
       {/* Exact Physical Millimeter Print Sheet (Rendered Only During window.print) */}
       <div className="hidden print-only-sheet" aria-hidden="true">
