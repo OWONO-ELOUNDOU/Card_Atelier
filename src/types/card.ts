@@ -99,7 +99,6 @@ export interface UserProfileData {
   displayName: string;
   businessName: string;
   email: string;
-  emailNotificationsEnabled: boolean;
 }
 
 export interface UploadedCardAnalysis {

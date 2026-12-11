@@ -12,7 +12,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import {Cloud, Mail, Printer, User as UserIcon} from 'lucide-react';
+import {Cloud, Printer, User as UserIcon} from 'lucide-react';
 import {onAuthStateChanged, type User} from 'firebase/auth';
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {AuthPage} from './components/AuthPage';
@@ -35,7 +35,6 @@ import {
   fetchUserCards,
   saveCardToFirestore,
 } from './services/firebaseService';
-import {sendEmailNotification} from './services/notificationService';
 import type {
   BusinessCardData,
   CardDesignConfig,
@@ -173,25 +172,11 @@ export default function App() {
   const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
   const [cloudBannerError, setCloudBannerError] = useState<string | null>(null);
-  const [notificationToast, setNotificationToast] = useState<string | null>(
-    null,
-  );
 
   const syncTimerRef = useRef<number | null>(null);
-  const toastTimerRef = useRef<number | null>(null);
   const skipNextAutoSyncRef = useRef<boolean>(false);
   const isDeletingAccountRef = useRef<boolean>(false);
   const lastSyncedSnapshotRef = useRef<Map<string, string>>(new Map());
-
-  const showToast = useCallback((message: string) => {
-    setNotificationToast(message);
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
-    }
-    toastTimerRef.current = window.setTimeout(() => {
-      setNotificationToast(null);
-    }, 4200);
-  }, []);
 
   const handleBeforeAccountDelete = useCallback(() => {
     isDeletingAccountRef.current = true;
@@ -350,7 +335,6 @@ export default function App() {
           displayName: user.displayName ?? 'User',
           businessName: '',
           email: user.email ?? '',
-          emailNotificationsEnabled: true,
         });
         return;
       }
@@ -504,41 +488,6 @@ export default function App() {
     }
   };
 
-  const dispatchCardEmailNotification = useCallback(
-    async (
-      eventType: 'card_exported' | 'card_printed',
-      exportFormat: string,
-    ) => {
-      if (
-        !currentUser ||
-        isDeletingAccountRef.current ||
-        userProfile?.emailNotificationsEnabled === false
-      ) {
-        return;
-      }
-
-      const result = await sendEmailNotification(currentUser, {
-        eventType,
-        displayName:
-          userProfile?.displayName || currentUser.displayName || undefined,
-        cardId: activeConfig.id,
-        cardTitle: activeConfig.data.fullName || activeConfig.title,
-        companyName: activeConfig.data.companyName,
-        exportFormat,
-        dimensionLabel: activeDimension.label,
-      });
-
-      if (result.delivered && currentUser.email) {
-        showToast(`Email confirmation sent to ${currentUser.email}`);
-      } else if (result.configured === false) {
-        showToast(
-          `${exportFormat} ready. Configure email transport secrets to send inbox alerts.`,
-        );
-      }
-    },
-    [activeConfig, activeDimension.label, currentUser, showToast, userProfile],
-  );
-
   const handleExportFrontSvg = async () => {
     const [{generateFrontCardSvg}, {downloadTextFile}] = await Promise.all([
       import('./utils/svgExport'),
@@ -555,7 +504,6 @@ export default function App() {
       `${slug}-front-${activeDimension.id}.svg`,
       'image/svg+xml',
     );
-    void dispatchCardEmailNotification('card_exported', 'Vector SVG (Front)');
   };
 
   const handleExportBackSvg = async () => {
@@ -574,7 +522,6 @@ export default function App() {
       `${slug}-back-${activeDimension.id}.svg`,
       'image/svg+xml',
     );
-    void dispatchCardEmailNotification('card_exported', 'Vector SVG (Back)');
   };
 
   const handleExportFrontPng = async () => {
@@ -596,7 +543,6 @@ export default function App() {
         activeDimension,
         `${slug}-front-300dpi.png`,
       );
-      void dispatchCardEmailNotification('card_exported', '300 DPI PNG (Front)');
     } finally {
       setIsExportingPng(false);
     }
@@ -621,7 +567,6 @@ export default function App() {
         activeDimension,
         `${slug}-back-300dpi.png`,
       );
-      void dispatchCardEmailNotification('card_exported', '300 DPI PNG (Back)');
     } finally {
       setIsExportingPng(false);
     }
@@ -632,15 +577,10 @@ export default function App() {
     const vcard = buildVCardPayload(activeConfig.data);
     const slug = sanitizeFilename(activeConfig.data.fullName);
     downloadTextFile(vcard, `${slug}.vcf`, 'text/vcard;charset=utf-8');
-    void dispatchCardEmailNotification('card_exported', 'Contact vCard (.vcf)');
   };
 
   const handlePrint = () => {
     window.print();
-    void dispatchCardEmailNotification(
-      'card_printed',
-      printMode === 'pair' ? 'Front & Back Pair Sheet' : 'Multi-Up Print Sheet',
-    );
   };
 
   const handleCreateBlankCard = () => {
@@ -1099,25 +1039,6 @@ export default function App() {
           />
         </Suspense>
       )}
-
-      {/* Email Notification Toast */}
-      <AnimatePresence>
-        {notificationToast && (
-          <motion.div
-            key="email-toast"
-            role="status"
-            aria-live="polite"
-            initial={prefersReducedMotion ? false : {opacity: 0, y: 12}}
-            animate={{opacity: 1, y: 0}}
-            exit={prefersReducedMotion ? undefined : {opacity: 0, y: 8}}
-            transition={{duration: prefersReducedMotion ? 0 : 0.18}}
-            className="no-print fixed bottom-5 right-5 z-40 max-w-sm rounded-xl border border-[#DCE0E5] bg-white px-4 py-3 shadow-lg flex items-center gap-2.5 text-xs text-[#171A1D]"
-          >
-            <Mail className="w-4 h-4 text-[#1E2D2A] shrink-0" aria-hidden="true" />
-            <span>{notificationToast}</span>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
       {/* Exact Physical Millimeter Print Sheet (Rendered Only During window.print) */}
       <div className="hidden print-only-sheet" aria-hidden="true">

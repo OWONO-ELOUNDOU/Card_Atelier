@@ -25,9 +25,6 @@
           "format": "email",
           "maxLength": 120
         },
-        "emailNotificationsEnabled": {
-          "type": "boolean"
-        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

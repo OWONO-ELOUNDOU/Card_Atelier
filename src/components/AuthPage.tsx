@@ -3,14 +3,12 @@ import {ArrowRight, Eye, EyeOff, Lock, Mail, User as UserIcon} from 'lucide-reac
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {CARD_DIMENSIONS, CURATED_PALETTES, STARTER_PRESETS} from '../data/palettes';
 import {
-  ensureUserProfile,
   formatFirebaseAuthError,
   sendPasswordReset,
   signInWithEmail,
   signInWithGoogle,
   signUpWithEmail,
 } from '../services/firebaseService';
-import {sendEmailNotification} from '../services/notificationService';
 import {BusinessCardBack} from './BusinessCardBack';
 import {BusinessCardFront} from './BusinessCardFront';
 import {type ProtectedAppRoute, ROUTE_LABELS} from '../utils/routing';
@@ -88,15 +86,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     setErrorMsg(null);
     setInfoMsg(null);
     try {
-      const {user, isNewUser} = await signInWithGoogle();
+      await signInWithGoogle();
       setFailedAttempts(0);
-      const profile = user.emailVerified ? await ensureUserProfile(user) : null;
-      if (profile?.emailNotificationsEnabled !== false) {
-        void sendEmailNotification(user, {
-          eventType: isNewUser ? 'signup' : 'signin',
-          displayName: profile?.displayName || user.displayName || undefined,
-        });
-      }
     } catch (err) {
       registerFailure(formatFirebaseAuthError(err));
     } finally {
@@ -131,33 +122,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           setIsBusy(false);
           return;
         }
-        const createdUser = await signUpWithEmail(
-          fullName,
-          businessName,
-          email,
-          password,
-        );
+        await signUpWithEmail(fullName, businessName, email, password);
         setFailedAttempts(0);
-        void sendEmailNotification(createdUser, {
-          eventType: 'signup',
-          displayName: fullName,
-        });
         setInfoMsg(
           'Account created. Check your inbox for a verification link to enable cloud synchronization.',
         );
       } else {
-        const signedInUser = await signInWithEmail(email, password);
+        await signInWithEmail(email, password);
         setFailedAttempts(0);
-        const profile = signedInUser.emailVerified
-          ? await ensureUserProfile(signedInUser)
-          : null;
-        if (profile?.emailNotificationsEnabled !== false) {
-          void sendEmailNotification(signedInUser, {
-            eventType: 'signin',
-            displayName:
-              profile?.displayName || signedInUser.displayName || undefined,
-          });
-        }
       }
     } catch (err) {
       registerFailure(formatFirebaseAuthError(err));

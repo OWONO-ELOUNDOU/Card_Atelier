@@ -32,7 +32,7 @@ service cloud.firestore {
 
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'businessName', 'email', 'emailNotificationsEnabled', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'businessName', 'email', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && data.uid == userId
         && data.uid == request.auth.uid
@@ -43,7 +43,6 @@ service cloud.firestore {
         && data.email is string
         && data.email.size() >= 3
         && data.email.size() <= 120
-        && (!('emailNotificationsEnabled' in data) || data.emailNotificationsEnabled is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -212,7 +211,14 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'businessName', 'email', 'emailNotificationsEnabled', 'updatedAt']);
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'businessName', 'email', 'updatedAt'])
+          || (
+            'emailNotificationsEnabled' in existing()
+            && !('emailNotificationsEnabled' in incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'businessName', 'email', 'emailNotificationsEnabled', 'updatedAt'])
+          )
+        );
       allow delete: if isValidId(userId) && isOwner(userId);
     }
 

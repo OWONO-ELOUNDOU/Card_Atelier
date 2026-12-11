@@ -2,7 +2,6 @@ import {
   createUserWithEmailAndPassword,
   deleteUser,
   EmailAuthProvider,
-  getAdditionalUserInfo,
   reauthenticateWithCredential,
   reauthenticateWithPopup,
   reload,
@@ -17,6 +16,7 @@ import {
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -153,16 +153,9 @@ export function formatFirebaseAuthError(error: unknown): string {
   return error instanceof Error ? error.message : 'Authentication error.';
 }
 
-export async function signInWithGoogle(): Promise<{
-  user: User;
-  isNewUser: boolean;
-}> {
+export async function signInWithGoogle(): Promise<User> {
   const credential = await signInWithPopup(auth, googleProvider);
-  const additional = getAdditionalUserInfo(credential);
-  return {
-    user: credential.user,
-    isNewUser: Boolean(additional?.isNewUser),
-  };
+  return credential.user;
 }
 
 export async function signUpWithEmail(
@@ -249,7 +242,6 @@ export function ensureUserProfile(
           displayName: String(data.displayName ?? user.displayName ?? 'User'),
           businessName: String(data.businessName ?? ''),
           email: String(data.email ?? user.email ?? ''),
-          emailNotificationsEnabled: data.emailNotificationsEnabled !== false,
         };
       }
 
@@ -267,7 +259,6 @@ export function ensureUserProfile(
           displayName,
           businessName: safeBusiness,
           email: safeEmail,
-          emailNotificationsEnabled: true,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -278,7 +269,6 @@ export function ensureUserProfile(
         displayName,
         businessName: safeBusiness,
         email: safeEmail,
-        emailNotificationsEnabled: true,
       };
     } catch (error) {
       handleFirestoreError(error, currentOp, path);
@@ -295,12 +285,10 @@ export async function updateUserAccountProfile(
   user: User,
   displayName: string,
   businessName: string,
-  emailNotificationsEnabled = true,
 ): Promise<UserProfileData> {
   const safeName = sanitizeText(displayName.trim(), 80) || 'User';
   const safeBusiness = sanitizeText(businessName.trim(), 80);
   const safeEmail = sanitizeText(user.email ?? '', 120);
-  const safeNotify = Boolean(emailNotificationsEnabled);
 
   await updateProfile(user, {displayName: safeName});
 
@@ -310,7 +298,6 @@ export async function updateUserAccountProfile(
       displayName: safeName,
       businessName: safeBusiness,
       email: safeEmail,
-      emailNotificationsEnabled: safeNotify,
     };
   }
 
@@ -319,20 +306,23 @@ export async function updateUserAccountProfile(
   try {
     const existing = await getDoc(docRef);
     if (existing.exists()) {
-      await updateDoc(docRef, {
+      const existingData = existing.data();
+      const updatePayload: Record<string, unknown> = {
         displayName: safeName,
         businessName: safeBusiness,
         email: safeEmail,
-        emailNotificationsEnabled: safeNotify,
         updatedAt: serverTimestamp(),
-      });
+      };
+      if ('emailNotificationsEnabled' in existingData) {
+        updatePayload.emailNotificationsEnabled = deleteField();
+      }
+      await updateDoc(docRef, updatePayload);
     } else {
       await setDoc(docRef, {
         uid: user.uid,
         displayName: safeName,
         businessName: safeBusiness,
         email: safeEmail,
-        emailNotificationsEnabled: safeNotify,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -342,47 +332,7 @@ export async function updateUserAccountProfile(
       displayName: safeName,
       businessName: safeBusiness,
       email: safeEmail,
-      emailNotificationsEnabled: safeNotify,
     };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
-}
-
-export async function updateEmailNotificationPreference(
-  user: User,
-  enabled: boolean,
-): Promise<boolean> {
-  const safeNotify = Boolean(enabled);
-  if (!user.emailVerified) {
-    return safeNotify;
-  }
-
-  const path = `users/${user.uid}`;
-  const docRef = doc(db, 'users', user.uid);
-  try {
-    const existing = await getDoc(docRef);
-    if (existing.exists()) {
-      await updateDoc(docRef, {
-        emailNotificationsEnabled: safeNotify,
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      const displayName =
-        sanitizeText(user.displayName ?? '', 80).trim() ||
-        sanitizeText(user.email?.split('@')[0] ?? 'User', 80) ||
-        'User';
-      await setDoc(docRef, {
-        uid: user.uid,
-        displayName,
-        businessName: '',
-        email: sanitizeText(user.email ?? '', 120),
-        emailNotificationsEnabled: safeNotify,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-    return safeNotify;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
