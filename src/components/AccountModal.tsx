@@ -1,6 +1,8 @@
 import React, {useEffect, useState} from 'react';
 import {
   AlertTriangle,
+  Bell,
+  BellOff,
   Check,
   LogOut,
   Mail,
@@ -14,6 +16,7 @@ import type {User} from 'firebase/auth';
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {
   deleteUserAccount,
+  ensureUserProfile,
   formatFirebaseAuthError,
   refreshCurrentUser,
   resendVerificationEmail,
@@ -22,8 +25,10 @@ import {
   signInWithGoogle,
   signOutUser,
   signUpWithEmail,
+  updateEmailNotificationPreference,
   updateUserAccountProfile,
 } from '../services/firebaseService';
+import {sendEmailNotification} from '../services/notificationService';
 import type {UserProfileData} from '../types/card';
 
 interface AccountModalProps {
@@ -55,6 +60,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const [authTab, setAuthTab] = useState<AuthTab>('signin');
   const [displayName, setDisplayName] = useState('');
   const [businessName, setBusinessName] = useState('');
+  const [emailNotificationsEnabled, setEmailNotificationsEnabled] = useState(true);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -68,9 +74,11 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     if (profile) {
       setDisplayName(profile.displayName);
       setBusinessName(profile.businessName);
+      setEmailNotificationsEnabled(profile.emailNotificationsEnabled !== false);
     } else if (user) {
       setDisplayName(user.displayName ?? '');
       setBusinessName('');
+      setEmailNotificationsEnabled(true);
     }
     setShowDeleteConfirm(false);
     setDeletePassword('');
@@ -84,7 +92,16 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     setErrorMsg(null);
     setInfoMsg(null);
     try {
-      await signInWithGoogle();
+      const {user: signedUser, isNewUser} = await signInWithGoogle();
+      const loadedProfile = signedUser.emailVerified
+        ? await ensureUserProfile(signedUser)
+        : null;
+      if (loadedProfile?.emailNotificationsEnabled !== false) {
+        void sendEmailNotification(signedUser, {
+          eventType: isNewUser ? 'signup' : 'signin',
+          displayName: loadedProfile?.displayName || signedUser.displayName || undefined,
+        });
+      }
       onClose();
     } catch (err) {
       setErrorMsg(formatFirebaseAuthError(err));
@@ -106,12 +123,30 @@ export const AccountModal: React.FC<AccountModalProps> = ({
           setIsBusy(false);
           return;
         }
-        await signUpWithEmail(displayName, businessName, email, password);
+        const createdUser = await signUpWithEmail(
+          displayName,
+          businessName,
+          email,
+          password,
+        );
+        void sendEmailNotification(createdUser, {
+          eventType: 'signup',
+          displayName,
+        });
         setInfoMsg(
           'Account created. A verification link has been sent to your email address to enable cloud sync.',
         );
       } else {
-        await signInWithEmail(email, password);
+        const signedUser = await signInWithEmail(email, password);
+        const loadedProfile = signedUser.emailVerified
+          ? await ensureUserProfile(signedUser)
+          : null;
+        if (loadedProfile?.emailNotificationsEnabled !== false) {
+          void sendEmailNotification(signedUser, {
+            eventType: 'signin',
+            displayName: loadedProfile?.displayName || signedUser.displayName || undefined,
+          });
+        }
         onClose();
       }
     } catch (err) {
@@ -150,6 +185,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
         user,
         displayName,
         businessName,
+        emailNotificationsEnabled,
       );
       onProfileUpdated(updated);
       setInfoMsg('Account profile saved.');
@@ -157,6 +193,33 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       setErrorMsg(formatFirebaseAuthError(err));
     } finally {
       setIsBusy(false);
+    }
+  };
+
+  const handleToggleEmailNotifications = async () => {
+    if (!user || isBusy) return;
+    const nextValue = !emailNotificationsEnabled;
+    setEmailNotificationsEnabled(nextValue);
+    setErrorMsg(null);
+    setInfoMsg(null);
+    try {
+      await updateEmailNotificationPreference(user, nextValue);
+      onProfileUpdated({
+        uid: user.uid,
+        displayName:
+          displayName.trim() || profile?.displayName || user.displayName || 'User',
+        businessName: businessName.trim() || profile?.businessName || '',
+        email: profile?.email || user.email || '',
+        emailNotificationsEnabled: nextValue,
+      });
+      setInfoMsg(
+        nextValue
+          ? 'Email notifications turned on.'
+          : 'Email notifications turned off.',
+      );
+    } catch (err) {
+      setEmailNotificationsEnabled(!nextValue);
+      setErrorMsg(formatFirebaseAuthError(err));
     }
   };
 
@@ -539,6 +602,52 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                       className="rounded-lg border border-[#DCE0E5] bg-[#FAFBFD] px-3 py-2 text-xs text-[#171A1D] focus:border-[#1E2D2A] focus:bg-white focus:outline-none"
                     />
                   </label>
+
+                  {/* Email Notifications Toggle Switch */}
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-[#E6E9ED] bg-[#FAFBFD] px-3.5 py-2.5">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      {emailNotificationsEnabled ? (
+                        <Bell
+                          className="w-4 h-4 text-[#1E2D2A] shrink-0 mt-0.5"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <BellOff
+                          className="w-4 h-4 text-[#6B747D] shrink-0 mt-0.5"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[#171A1D]">
+                          Email Notifications
+                        </div>
+                        <div className="text-[11px] text-[#5A626A] leading-snug">
+                          Notify on sign-in, sign-up, and card export or print
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={emailNotificationsEnabled}
+                      aria-label="Toggle email notifications"
+                      disabled={isBusy}
+                      onClick={handleToggleEmailNotifications}
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                        emailNotificationsEnabled
+                          ? 'bg-[#1E2D2A] border-[#1E2D2A]'
+                          : 'bg-[#DCE0E5] border-[#CFD5DC]'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                          emailNotificationsEnabled
+                            ? 'translate-x-6'
+                            : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
 
                   {errorMsg && (
                     <p className="text-xs text-[#B91C1C]">{errorMsg}</p>

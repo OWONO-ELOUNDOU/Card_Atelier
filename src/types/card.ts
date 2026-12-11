@@ -20,7 +20,13 @@ export type CardLayoutId =
 
 export type BrandEmblemId = 'aperture' | 'prism' | 'monolith' | 'lattice';
 
-export type FontPairingId = 'jakarta-dm' | 'outfit-jakarta' | 'cormorant-dm';
+export type FontPairingId =
+  | 'jakarta-dm'
+  | 'outfit-jakarta'
+  | 'cormorant-dm'
+  | 'playfair-inter'
+  | 'space-dm'
+  | 'merriweather-jakarta';
 
 export type PrintSheetMode = 'pair' | 'multi-up';
 
@@ -93,6 +99,7 @@ export interface UserProfileData {
   displayName: string;
   businessName: string;
   email: string;
+  emailNotificationsEnabled: boolean;
 }
 
 export interface UploadedCardAnalysis {

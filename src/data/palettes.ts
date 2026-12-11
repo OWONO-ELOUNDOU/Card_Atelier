@@ -101,6 +101,27 @@ export const FONT_PAIRINGS: {
     bodyFamily: '"DM Sans", sans-serif',
     sampleLabel: 'Editorial Serif',
   },
+  {
+    id: 'playfair-inter',
+    name: 'Playfair Display + Inter',
+    displayFamily: '"Playfair Display", Georgia, serif',
+    bodyFamily: '"Inter", sans-serif',
+    sampleLabel: 'Classic Luxury',
+  },
+  {
+    id: 'space-dm',
+    name: 'Space Grotesk + DM Sans',
+    displayFamily: '"Space Grotesk", sans-serif',
+    bodyFamily: '"DM Sans", sans-serif',
+    sampleLabel: 'Studio Tech',
+  },
+  {
+    id: 'merriweather-jakarta',
+    name: 'Merriweather + Plus Jakarta',
+    displayFamily: '"Merriweather", Georgia, serif',
+    bodyFamily: '"Plus Jakarta Sans", sans-serif',
+    sampleLabel: 'Executive Serif',
+  },
 ];
 
 export const DEFAULT_CARD_DATA: BusinessCardData = {

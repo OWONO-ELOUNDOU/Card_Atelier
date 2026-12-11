@@ -25,6 +25,9 @@
           "format": "email",
           "maxLength": 120
         },
+        "emailNotificationsEnabled": {
+          "type": "boolean"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -84,7 +87,14 @@
         },
         "fontPairingId": {
           "type": "string",
-          "enum": ["jakarta-dm", "outfit-jakarta", "cormorant-dm"]
+          "enum": [
+            "jakarta-dm",
+            "outfit-jakarta",
+            "cormorant-dm",
+            "playfair-inter",
+            "space-dm",
+            "merriweather-jakarta"
+          ]
         },
         "emblemId": {
           "type": "string",
