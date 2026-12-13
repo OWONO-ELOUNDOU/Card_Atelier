@@ -1,5 +1,5 @@
 import React, {useState} from 'react';
-import {Download, ExternalLink, RotateCw, Ruler} from 'lucide-react';
+import {BookOpen, Download, ExternalLink, RotateCw, Ruler} from 'lucide-react';
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {DEFAULT_NFC_CONFIG} from '../data/palettes';
 import type {
@@ -25,6 +25,7 @@ interface InteractiveCardStageProps {
   onViewModeChange: (mode: StageViewMode) => void;
   showGuides: boolean;
   onToggleGuides: () => void;
+  onOpenNfcGuide?: () => void;
 }
 
 /**
@@ -40,6 +41,7 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
   onViewModeChange,
   showGuides,
   onToggleGuides,
+  onOpenNfcGuide,
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const [tilt, setTilt] = useState({rotateX: 0, rotateY: 0});
@@ -334,22 +336,35 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
               </div>
             </div>
 
-            {activeNfc.enabled && (
-              <button
-                type="button"
-                onClick={handleSimulateNfcTap}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCE0E5] bg-[#FAFBFD] text-xs font-medium text-[#171A1D] hover:bg-[#F1F3F5] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
-              >
-                {tapPayload.targetUrl ? (
-                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                ) : (
-                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                )}
-                <span>
-                  {tapPayload.targetUrl ? 'Preview NFC Tap' : 'Test vCard Tap'}
-                </span>
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {onOpenNfcGuide && (
+                <button
+                  type="button"
+                  onClick={onOpenNfcGuide}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#1E2D2A] bg-[#F4F7F6] text-xs font-semibold text-[#1E2D2A] hover:bg-[#E7EFEC] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Write NFC Guide</span>
+                </button>
+              )}
+
+              {activeNfc.enabled && (
+                <button
+                  type="button"
+                  onClick={handleSimulateNfcTap}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCE0E5] bg-[#FAFBFD] text-xs font-medium text-[#171A1D] hover:bg-[#F1F3F5] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {tapPayload.targetUrl ? (
+                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  <span>
+                    {tapPayload.targetUrl ? 'Preview NFC Tap' : 'Test vCard Tap'}
+                  </span>
+                </button>
+              )}
+            </div>
           </div>
 
           {tapPreviewVisible && (

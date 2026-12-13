@@ -2,6 +2,9 @@ import React, {useEffect, useState} from 'react';
 import {
   AlertTriangle,
   Check,
+  Eye,
+  EyeOff,
+  KeyRound,
   LogOut,
   Mail,
   RefreshCw,
@@ -33,6 +36,7 @@ interface AccountModalProps {
   profile: UserProfileData | null;
   savedCardsCount: number;
   onProfileUpdated: (next: UserProfileData) => void;
+  onVerificationRefreshed?: (user: User) => Promise<void> | void;
   onBeforeAccountDelete?: () => void;
 }
 
@@ -49,6 +53,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   profile,
   savedCardsCount,
   onProfileUpdated,
+  onVerificationRefreshed,
   onBeforeAccountDelete,
 }) => {
   const prefersReducedMotion = useReducedMotion();
@@ -57,6 +62,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const [businessName, setBusinessName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deletePassword, setDeletePassword] = useState('');
   const [deletePhrase, setDeletePhrase] = useState('');
@@ -103,6 +109,11 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       if (authTab === 'signup') {
         if (!displayName.trim()) {
           setErrorMsg('Please enter your full name.');
+          setIsBusy(false);
+          return;
+        }
+        if (password.length < 8) {
+          setErrorMsg('Password must contain at least 8 characters.');
           setIsBusy(false);
           return;
         }
@@ -181,10 +192,26 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     try {
       const refreshed = await refreshCurrentUser();
       if (refreshed?.emailVerified) {
+        await onVerificationRefreshed?.(refreshed);
         setInfoMsg('Email verified. Cloud card sync is active.');
       } else {
         setInfoMsg('Email is not verified yet. Please click the link in your inbox.');
       }
+    } catch (err) {
+      setErrorMsg(formatFirebaseAuthError(err));
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleSendResetForCurrentUser = async () => {
+    if (!user?.email) return;
+    setIsBusy(true);
+    setErrorMsg(null);
+    setInfoMsg(null);
+    try {
+      await sendPasswordReset(user.email);
+      setInfoMsg(`Password reset email sent to ${user.email}.`);
     } catch (err) {
       setErrorMsg(formatFirebaseAuthError(err));
     } finally {
@@ -413,15 +440,36 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                     <span className="text-[11px] font-medium text-[#4D555E]">
                       Password
                     </span>
-                    <input
-                      type="password"
-                      required
-                      minLength={6}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Minimum 6 characters"
-                      className="rounded-lg border border-[#DCE0E5] bg-[#FAFBFD] px-3 py-2 text-xs text-[#171A1D] focus:border-[#1E2D2A] focus:bg-white focus:outline-none"
-                    />
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        minLength={authTab === 'signup' ? 8 : 6}
+                        autoComplete={
+                          authTab === 'signup' ? 'new-password' : 'current-password'
+                        }
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder={
+                          authTab === 'signup'
+                            ? 'Minimum 8 characters'
+                            : 'Enter your password'
+                        }
+                        className="w-full rounded-lg border border-[#DCE0E5] bg-[#FAFBFD] pl-3 pr-9 py-2 text-xs text-[#171A1D] focus:border-[#1E2D2A] focus:bg-white focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#6B747D] hover:text-[#171A1D] cursor-pointer"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
+                        ) : (
+                          <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
                   </label>
 
                   {errorMsg && (
@@ -550,16 +598,30 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                     </p>
                   )}
 
-                  <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#ECEFF2]">
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={handleSignOut}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#DCE0E5] text-xs font-medium text-[#5A626A] hover:text-[#171A1D] hover:bg-[#F6F7F8] transition-colors cursor-pointer"
-                    >
-                      <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Sign Out</span>
-                    </button>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#ECEFF2]">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={handleSignOut}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#DCE0E5] text-xs font-medium text-[#5A626A] hover:text-[#171A1D] hover:bg-[#F6F7F8] transition-colors cursor-pointer"
+                      >
+                        <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Sign Out</span>
+                      </button>
+
+                      {hasPasswordProvider && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={handleSendResetForCurrentUser}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#DCE0E5] text-xs font-medium text-[#5A626A] hover:text-[#171A1D] hover:bg-[#F6F7F8] transition-colors cursor-pointer"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Reset Password</span>
+                        </button>
+                      )}
+                    </div>
 
                     <button
                       type="submit"

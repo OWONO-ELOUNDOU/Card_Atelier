@@ -22,6 +22,7 @@ import {CloudSaveModal} from './components/CloudSaveModal';
 import {CustomizerPanel} from './components/CustomizerPanel';
 import {FeedbackSection} from './components/FeedbackSection';
 import {InteractiveCardStage} from './components/InteractiveCardStage';
+import {NfcWriteGuideModal} from './components/NfcWriteGuideModal';
 import {PrintSheetView} from './components/PrintSheetView';
 import {ProtectedRoute} from './components/ProtectedRoute';
 import {UploadRedesignView} from './components/UploadRedesignView';
@@ -37,6 +38,7 @@ import {
   deleteCardFromFirestore,
   ensureUserProfile,
   fetchUserCards,
+  refreshCurrentUser,
   saveCardToFirestore,
 } from './services/firebaseService';
 import type {
@@ -141,9 +143,11 @@ export default function App() {
   // Firebase Auth & Cloud Sync State
   const [authReady, setAuthReady] = useState(false);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [isEmailVerified, setIsEmailVerified] = useState(false);
   const [userProfile, setUserProfile] = useState<UserProfileData | null>(null);
   const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
   const [isCloudSaveOpen, setIsCloudSaveOpen] = useState(false);
+  const [isNfcGuideOpen, setIsNfcGuideOpen] = useState(false);
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
   const [cloudBannerError, setCloudBannerError] = useState<string | null>(null);
 
@@ -345,6 +349,7 @@ export default function App() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setCurrentUser(user);
+      setIsEmailVerified(Boolean(user?.emailVerified));
       setAuthReady(true);
       setCloudBannerError(null);
 
@@ -389,16 +394,62 @@ export default function App() {
     return unsubscribe;
   }, [syncCloudWorkspace]);
 
+  const handleVerificationRefreshed = useCallback(
+    async (verifiedUser: User) => {
+      setIsEmailVerified(Boolean(verifiedUser.emailVerified));
+      if (verifiedUser.emailVerified) {
+        await syncCloudWorkspace(verifiedUser);
+      }
+    },
+    [syncCloudWorkspace],
+  );
+
+  // Automatically detect when an Email/Password user verifies their inbox link in another tab
+  useEffect(() => {
+    if (!currentUser || isEmailVerified) return;
+
+    const checkVerification = async () => {
+      if (isDeletingAccountRef.current) return;
+      try {
+        const refreshed = await refreshCurrentUser();
+        if (refreshed?.emailVerified) {
+          await handleVerificationRefreshed(refreshed);
+        } else if (refreshed?.displayName) {
+          setUserProfile((prev) =>
+            prev
+              ? {...prev, displayName: refreshed.displayName ?? prev.displayName}
+              : prev,
+          );
+        }
+      } catch {
+        // Ignore transient network errors during background focus check
+      }
+    };
+
+    const onWindowFocus = () => {
+      void checkVerification();
+    };
+    const timer = window.setTimeout(() => {
+      void checkVerification();
+    }, 900);
+
+    window.addEventListener('focus', onWindowFocus);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', onWindowFocus);
+    };
+  }, [currentUser, isEmailVerified, handleVerificationRefreshed]);
+
   // Automatically re-sync when browser regains network connectivity
   useEffect(() => {
-    if (!currentUser || !currentUser.emailVerified) return;
+    if (!currentUser || !isEmailVerified) return;
     const handleOnline = () => {
       if (isDeletingAccountRef.current) return;
       void syncCloudWorkspace(currentUser);
     };
     window.addEventListener('online', handleOnline);
     return () => window.removeEventListener('online', handleOnline);
-  }, [currentUser, syncCloudWorkspace]);
+  }, [currentUser, isEmailVerified, syncCloudWorkspace]);
 
   // Persist locally in user-scoped offline cache when authenticated (skipped during deletion)
   useEffect(() => {
@@ -419,7 +470,7 @@ export default function App() {
     if (
       !authReady ||
       !currentUser ||
-      !currentUser.emailVerified ||
+      !isEmailVerified ||
       isDeletingAccountRef.current
     ) {
       return;
@@ -465,7 +516,7 @@ export default function App() {
         window.clearTimeout(syncTimerRef.current);
       }
     };
-  }, [activeConfig, authReady, currentUser]);
+  }, [activeConfig, authReady, currentUser, isEmailVerified]);
 
   const updateActiveCard = useCallback(
     (updater: (prev: CardDesignConfig) => CardDesignConfig) => {
@@ -479,7 +530,7 @@ export default function App() {
   );
 
   const persistCardImmediately = async (card: CardDesignConfig) => {
-    if (!currentUser || !currentUser.emailVerified || isDeletingAccountRef.current) {
+    if (!currentUser || !isEmailVerified || isDeletingAccountRef.current) {
       return;
     }
     setIsSyncingCloud(true);
@@ -626,7 +677,7 @@ export default function App() {
     if (activeCardId === id) {
       setActiveCardId(remaining[0].id);
     }
-    if (currentUser?.emailVerified) {
+    if (currentUser && isEmailVerified) {
       try {
         await deleteCardFromFirestore(id);
       } catch {
@@ -795,7 +846,7 @@ export default function App() {
       {/* Main Protected Workspace */}
       <main className="no-print max-w-[1340px] mx-auto px-6 py-8">
         <AnimatePresence>
-          {!currentUser.emailVerified && (
+          {!isEmailVerified && (
             <motion.div
               key="verify-banner"
               initial={prefersReducedMotion ? false : {opacity: 0, y: -6}}
@@ -807,13 +858,22 @@ export default function App() {
               <span>
                 Your email address is not yet verified. Verify via your inbox link to enable cloud synchronization across devices.
               </span>
-              <button
-                type="button"
-                onClick={() => setIsAccountModalOpen(true)}
-                className="font-semibold text-[#713F12] underline cursor-pointer shrink-0"
-              >
-                Verify Email
-              </button>
+              <div className="flex items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void refreshCurrentUser().then((u) => u && handleVerificationRefreshed(u))}
+                  className="font-semibold text-[#713F12] underline cursor-pointer"
+                >
+                  Refresh Status
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsAccountModalOpen(true)}
+                  className="font-semibold text-[#713F12] underline cursor-pointer"
+                >
+                  Account Settings
+                </button>
+              </div>
             </motion.div>
           )}
 
@@ -878,7 +938,7 @@ export default function App() {
                       {activeDimension.label}
                     </span>
                     <span aria-hidden="true">·</span>
-                    {currentUser.emailVerified && (
+                    {isEmailVerified && (
                       <span className="inline-flex items-center gap-1 text-[#1E2D2A] font-medium">
                         <Cloud className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>{isSyncingCloud ? 'Saving...' : 'Saved to cloud'}</span>
@@ -915,6 +975,7 @@ export default function App() {
                       onViewModeChange={setViewMode}
                       showGuides={showGuides}
                       onToggleGuides={() => setShowGuides((prev) => !prev)}
+                      onOpenNfcGuide={() => setIsNfcGuideOpen(true)}
                     />
                   </div>
 
@@ -930,6 +991,7 @@ export default function App() {
                       onExportBackPng={handleExportBackPng}
                       onDownloadVCard={handleDownloadVCard}
                       onOpenCloudSave={() => setIsCloudSaveOpen(true)}
+                      onOpenNfcGuide={() => setIsNfcGuideOpen(true)}
                       onOpenPrintTab={() => setWorkspaceTab('print')}
                       onResetCurrent={handleResetCurrent}
                       isExportingPng={isExportingPng}
@@ -1058,17 +1120,25 @@ export default function App() {
           profile={userProfile}
           savedCardsCount={cards.length}
           onProfileUpdated={setUserProfile}
+          onVerificationRefreshed={handleVerificationRefreshed}
           onBeforeAccountDelete={handleBeforeAccountDelete}
         />
       )}
 
-      {/* Cloud Storage Export Modal (Google Drive, OneDrive, Dropbox, iCloud/Files) */}
+      {/* Cloud Storage Export Modal (Google Drive & iCloud/Files) */}
       <CloudSaveModal
         isOpen={isCloudSaveOpen}
         onClose={() => setIsCloudSaveOpen(false)}
         config={activeConfig}
         palette={activePalette}
         dimension={activeDimension}
+      />
+
+      {/* Step-by-Step NFC Writing Guide Modal */}
+      <NfcWriteGuideModal
+        isOpen={isNfcGuideOpen}
+        onClose={() => setIsNfcGuideOpen(false)}
+        config={activeConfig}
       />
 
       {/* Exact Physical Millimeter Print Sheet (Rendered Only During window.print) */}

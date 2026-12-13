@@ -57,6 +57,39 @@ import {
 const knownPersistedCardIds = new Set<string>();
 const inFlightProfileEnsure = new Map<string, Promise<UserProfileData>>();
 const LIBRARY_STORAGE_PREFIX = 'card_atelier_library_v2_';
+const PENDING_BIZ_PREFIX = 'card_atelier_pending_biz_';
+
+function savePendingBusinessName(uid: string, businessName: string): void {
+  if (!businessName) return;
+  try {
+    window.sessionStorage.setItem(`${PENDING_BIZ_PREFIX}${uid}`, businessName);
+  } catch {
+    // Ignore storage errors cleanly
+  }
+}
+
+function consumePendingBusinessName(uid: string): string {
+  try {
+    const key = `${PENDING_BIZ_PREFIX}${uid}`;
+    const value = window.sessionStorage.getItem(key) ?? '';
+    if (value) {
+      window.sessionStorage.removeItem(key);
+    }
+    return value;
+  } catch {
+    return '';
+  }
+}
+
+function clearPendingBusinessName(uid?: string): void {
+  try {
+    if (uid) {
+      window.sessionStorage.removeItem(`${PENDING_BIZ_PREFIX}${uid}`);
+    }
+  } catch {
+    // Ignore storage errors cleanly
+  }
+}
 
 const VALID_DIMENSIONS = new Set([
   'eu-standard',
@@ -94,6 +127,7 @@ const VALID_NFC_ACTIONS = new Set<NfcTapAction>([
 ]);
 
 export function clearUserLocalStorage(uid?: string): void {
+  clearPendingBusinessName(uid);
   try {
     window.localStorage.removeItem('card_atelier_library_v2');
     if (uid) {
@@ -219,15 +253,21 @@ export function formatFirebaseAuthError(error: unknown): string {
       case 'auth/invalid-email':
         return 'Please enter a valid email address.';
       case 'auth/weak-password':
-        return 'Password should be at least 6 characters long.';
+        return 'Password should be at least 8 characters long.';
+      case 'auth/missing-password':
+        return 'Please enter your password.';
       case 'auth/invalid-credential':
       case 'auth/wrong-password':
       case 'auth/user-not-found':
         return 'Incorrect email or password. Please check your credentials.';
+      case 'auth/user-disabled':
+        return 'This account has been disabled. Contact support for assistance.';
       case 'auth/popup-closed-by-user':
         return 'Sign-in popup was closed before completing.';
       case 'auth/operation-not-allowed':
-        return 'Email/Password sign-in is not yet enabled in the Firebase Console (Authentication → Sign-in method). You can sign in right away with Google or enable Email/Password in Firebase Console.';
+        return 'Email/Password sign-in is not yet enabled in Firebase Console (Authentication → Sign-in method).';
+      case 'auth/network-request-failed':
+        return 'Network connection interrupted while reaching authentication servers. Please try again.';
       case 'auth/requires-recent-login':
         return 'For security, please re-authenticate before deleting your account.';
       case 'auth/too-many-requests':
@@ -258,8 +298,16 @@ export async function signUpWithEmail(
     password,
   );
   await updateProfile(credential.user, {displayName: safeName});
-  await sendEmailVerification(credential.user);
+  if (safeBusiness) {
+    savePendingBusinessName(credential.user.uid, safeBusiness);
+  }
+  try {
+    await sendEmailVerification(credential.user);
+  } catch {
+    // Allow user to resend verification link from Account Settings if throttled
+  }
   if (credential.user.emailVerified) {
+    await credential.user.getIdToken(true);
     await ensureUserProfile(credential.user, safeBusiness);
   }
   return credential.user;
@@ -297,10 +345,15 @@ export async function resendVerificationEmail(): Promise<void> {
   await sendEmailVerification(auth.currentUser);
 }
 
+/**
+ * Reloads the authenticated Firebase user and refreshes their JWT ID token when
+ * email verification completes so Firestore security rules authorize writes immediately.
+ */
 export async function refreshCurrentUser(): Promise<User | null> {
   if (!auth.currentUser) return null;
   await reload(auth.currentUser);
   if (auth.currentUser.emailVerified) {
+    await auth.currentUser.getIdToken(true);
     await ensureUserProfile(auth.currentUser);
   }
   return auth.currentUser;
@@ -322,6 +375,7 @@ export function ensureUserProfile(
     try {
       const snap = await getDoc(docRef);
       if (snap.exists()) {
+        consumePendingBusinessName(user.uid);
         const data = snap.data();
         return {
           uid: String(data.uid ?? user.uid),
@@ -336,7 +390,8 @@ export function ensureUserProfile(
         sanitizeText(user.email?.split('@')[0] ?? 'User', 80) ||
         'User';
       const safeEmail = sanitizeText(user.email ?? '', 120);
-      const safeBusiness = sanitizeText(businessName ?? '', 80);
+      const pendingBusiness = consumePendingBusinessName(user.uid);
+      const safeBusiness = sanitizeText(businessName ?? pendingBusiness, 80);
 
       if (user.emailVerified) {
         currentOp = OperationType.WRITE;

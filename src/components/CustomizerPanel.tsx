@@ -1,5 +1,6 @@
 import React, {useRef, useState} from 'react';
 import {
+  BookOpen,
   Check,
   ChevronDown,
   Cloud,
@@ -56,6 +57,7 @@ interface CustomizerPanelProps {
   onExportBackPng: () => void;
   onDownloadVCard: () => void;
   onOpenCloudSave: () => void;
+  onOpenNfcGuide: () => void;
   onOpenPrintTab: () => void;
   onResetCurrent: () => void;
   isExportingPng: boolean;
@@ -125,6 +127,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
   onExportBackPng,
   onDownloadVCard,
   onOpenCloudSave,
+  onOpenNfcGuide,
   onOpenPrintTab,
   onResetCurrent,
   isExportingPng,
@@ -1358,6 +1361,15 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
             <pre className="max-h-24 overflow-auto rounded-lg border border-[#E6E9ED] bg-white p-2 font-mono text-[10px] text-[#4D555E] leading-relaxed whitespace-pre-wrap break-all">
               {nfcPayloadInfo.payload}
             </pre>
+
+            <button
+              type="button"
+              onClick={onOpenNfcGuide}
+              className="mt-1 w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-lg bg-[#1E2D2A] text-xs font-medium text-white hover:bg-[#2B3F3B] transition-colors cursor-pointer"
+            >
+              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>How to Write NFC Cards &amp; Stickers</span>
+            </button>
           </div>
         </motion.div>
       )}
