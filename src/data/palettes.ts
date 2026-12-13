@@ -5,6 +5,7 @@ import type {
   CardLayoutId,
   ColorPalette,
   FontPairingId,
+  NfcConfig,
 } from '../types/card';
 
 export const CARD_DIMENSIONS: CardDimensionSpec[] = [
@@ -136,6 +137,22 @@ export const DEFAULT_CARD_DATA: BusinessCardData = {
   website: 'www.korsa-systems.com',
 };
 
+export const MAX_LINK_SHORTCUTS = 4;
+
+export const DEFAULT_NFC_CONFIG: NfcConfig = {
+  enabled: true,
+  tapInstruction: 'Tap phone to save contact',
+  tapAction: 'vcard',
+  showBadgeOnBack: true,
+};
+
+export const NFC_INSTRUCTION_PRESETS: string[] = [
+  'Tap phone to save contact',
+  'Hold near top of phone',
+  'NFC ready · Tap to connect',
+  'Tap for digital card & links',
+];
+
 export const CURATED_PALETTES: ColorPalette[] = [
   {
     id: 'slate-sage',
@@ -236,6 +253,8 @@ export const STARTER_PRESETS: CardDesignConfig[] = [
     includeQrOnBack: true,
     qrMode: 'vcard',
     subtleGradient: true,
+    nfcConfig: DEFAULT_NFC_CONFIG,
+    linkShortcuts: [],
   },
   {
     id: 'preset-studio-architect',

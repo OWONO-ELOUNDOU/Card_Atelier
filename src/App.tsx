@@ -18,7 +18,9 @@ import {AuthPage} from './components/AuthPage';
 import {BusinessCardBack} from './components/BusinessCardBack';
 import {BusinessCardFront} from './components/BusinessCardFront';
 import {CardLibraryView} from './components/CardLibraryView';
+import {CloudSaveModal} from './components/CloudSaveModal';
 import {CustomizerPanel} from './components/CustomizerPanel';
+import {FeedbackSection} from './components/FeedbackSection';
 import {InteractiveCardStage} from './components/InteractiveCardStage';
 import {PrintSheetView} from './components/PrintSheetView';
 import {ProtectedRoute} from './components/ProtectedRoute';
@@ -141,6 +143,7 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfileData | null>(null);
   const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
+  const [isCloudSaveOpen, setIsCloudSaveOpen] = useState(false);
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
   const [cloudBannerError, setCloudBannerError] = useState<string | null>(null);
 
@@ -268,6 +271,76 @@ export default function App() {
     [activeConfig.dimensionId],
   );
 
+  const syncCloudWorkspace = useCallback(async (user: User) => {
+    if (!user.emailVerified || isDeletingAccountRef.current) return;
+    const cached = loadUserLibraryState(user.uid);
+    setIsSyncingCloud(true);
+    setCloudBannerError(null);
+    try {
+      const [profile, cloudCards] = await Promise.all([
+        ensureUserProfile(user),
+        fetchUserCards(user.uid),
+      ]);
+      setUserProfile(profile);
+
+      if (cloudCards.length > 0) {
+        const cachedLogoMap = new Map<string, string>();
+        cached.cards.forEach((cachedCard) => {
+          if (cachedCard.customLogoDataUrl) {
+            cachedLogoMap.set(cachedCard.id, cachedCard.customLogoDataUrl);
+          }
+        });
+        const mergedCards = cloudCards.map((cloudCard) => {
+          const localLogo = cachedLogoMap.get(cloudCard.id);
+          return localLogo
+            ? {...cloudCard, customLogoDataUrl: localLogo}
+            : cloudCard;
+        });
+
+        lastSyncedSnapshotRef.current.clear();
+        mergedCards.forEach((c) => {
+          lastSyncedSnapshotRef.current.set(c.id, serializeForCloudSync(c));
+        });
+        skipNextAutoSyncRef.current = true;
+        setCards(mergedCards);
+        setActiveCardId(mergedCards[0].id);
+      } else {
+        const initialCard: CardDesignConfig = {
+          ...STARTER_PRESETS[0],
+          id: createCardId(),
+          ownerId: user.uid,
+          sourceType: 'created',
+          updatedAt: new Date().toISOString(),
+        };
+        await saveCardToFirestore(user.uid, initialCard);
+        lastSyncedSnapshotRef.current.set(
+          initialCard.id,
+          serializeForCloudSync(initialCard),
+        );
+        skipNextAutoSyncRef.current = true;
+        setCards([initialCard]);
+        setActiveCardId(initialCard.id);
+      }
+      setCloudBannerError(null);
+    } catch {
+      setUserProfile((prev) =>
+        prev ?? {
+          uid: user.uid,
+          displayName: user.displayName ?? 'User',
+          businessName: '',
+          email: user.email ?? '',
+        },
+      );
+      setCloudBannerError(
+        typeof navigator !== 'undefined' && navigator.onLine === false
+          ? 'You appear to be offline. Changes are saved locally and will sync once connected.'
+          : 'Unable to sync cards from cloud storage. Your local edits are preserved.',
+      );
+    } finally {
+      setIsSyncingCloud(false);
+    }
+  }, []);
+
   // Subscribe to Firebase Authentication state
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -310,61 +383,22 @@ export default function App() {
         return;
       }
 
-      setIsSyncingCloud(true);
-      try {
-        const [profile, cloudCards] = await Promise.all([
-          ensureUserProfile(user),
-          fetchUserCards(user.uid),
-        ]);
-        setUserProfile(profile);
-
-        if (cloudCards.length > 0) {
-          const cachedLogoMap = new Map<string, string>();
-          cached.cards.forEach((cachedCard) => {
-            if (cachedCard.customLogoDataUrl) {
-              cachedLogoMap.set(cachedCard.id, cachedCard.customLogoDataUrl);
-            }
-          });
-          const mergedCards = cloudCards.map((cloudCard) => {
-            const localLogo = cachedLogoMap.get(cloudCard.id);
-            return localLogo
-              ? {...cloudCard, customLogoDataUrl: localLogo}
-              : cloudCard;
-          });
-
-          lastSyncedSnapshotRef.current.clear();
-          mergedCards.forEach((c) => {
-            lastSyncedSnapshotRef.current.set(c.id, serializeForCloudSync(c));
-          });
-          skipNextAutoSyncRef.current = true;
-          setCards(mergedCards);
-          setActiveCardId(mergedCards[0].id);
-        } else {
-          const initialCard: CardDesignConfig = {
-            ...STARTER_PRESETS[0],
-            id: createCardId(),
-            ownerId: user.uid,
-            sourceType: 'created',
-            updatedAt: new Date().toISOString(),
-          };
-          await saveCardToFirestore(user.uid, initialCard);
-          lastSyncedSnapshotRef.current.set(
-            initialCard.id,
-            serializeForCloudSync(initialCard),
-          );
-          skipNextAutoSyncRef.current = true;
-          setCards([initialCard]);
-          setActiveCardId(initialCard.id);
-        }
-      } catch {
-        setCloudBannerError('Unable to sync cards from cloud storage.');
-      } finally {
-        setIsSyncingCloud(false);
-      }
+      await syncCloudWorkspace(user);
     });
 
     return unsubscribe;
-  }, []);
+  }, [syncCloudWorkspace]);
+
+  // Automatically re-sync when browser regains network connectivity
+  useEffect(() => {
+    if (!currentUser || !currentUser.emailVerified) return;
+    const handleOnline = () => {
+      if (isDeletingAccountRef.current) return;
+      void syncCloudWorkspace(currentUser);
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [currentUser, syncCloudWorkspace]);
 
   // Persist locally in user-scoped offline cache when authenticated (skipped during deletion)
   useEffect(() => {
@@ -526,7 +560,10 @@ export default function App() {
   };
 
   const handleDownloadVCard = () => {
-    const vcard = buildVCardPayload(activeConfig.data);
+    const vcard = buildVCardPayload(
+      activeConfig.data,
+      activeConfig.linkShortcuts ?? [],
+    );
     const slug = sanitizeFilename(activeConfig.data.fullName);
     downloadTextFile(vcard, `${slug}.vcf`, 'text/vcard;charset=utf-8');
   };
@@ -787,16 +824,26 @@ export default function App() {
               animate={{opacity: 1, y: 0}}
               exit={prefersReducedMotion ? undefined : {opacity: 0, y: -6}}
               transition={{duration: prefersReducedMotion ? 0 : 0.16}}
-              className="mb-6 rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] px-4 py-3 text-xs text-[#991B1B] flex items-center justify-between gap-4"
+              className="mb-6 rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] px-4 py-3 text-xs text-[#991B1B] flex flex-wrap items-center justify-between gap-4"
             >
               <span>{cloudBannerError}</span>
-              <button
-                type="button"
-                onClick={() => setCloudBannerError(null)}
-                className="font-medium underline cursor-pointer shrink-0"
-              >
-                Dismiss
-              </button>
+              <div className="flex items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void syncCloudWorkspace(currentUser)}
+                  disabled={isSyncingCloud}
+                  className="font-semibold underline cursor-pointer disabled:opacity-60"
+                >
+                  {isSyncingCloud ? 'Retrying...' : 'Retry Sync'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCloudBannerError(null)}
+                  className="font-medium underline cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
             </motion.div>
           )}
         </AnimatePresence>
@@ -839,6 +886,14 @@ export default function App() {
                     )}
                     <button
                       type="button"
+                      onClick={() => setIsCloudSaveOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCE0E5] bg-white font-medium text-[#171A1D] hover:bg-[#F5F7F8] transition-colors cursor-pointer"
+                    >
+                      <Cloud className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Cloud Save</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setWorkspaceTab('print')}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCE0E5] bg-white font-medium text-[#171A1D] hover:bg-[#F5F7F8] transition-colors cursor-pointer"
                     >
@@ -874,6 +929,7 @@ export default function App() {
                       onExportFrontPng={handleExportFrontPng}
                       onExportBackPng={handleExportBackPng}
                       onDownloadVCard={handleDownloadVCard}
+                      onOpenCloudSave={() => setIsCloudSaveOpen(true)}
                       onOpenPrintTab={() => setWorkspaceTab('print')}
                       onResetCurrent={handleResetCurrent}
                       isExportingPng={isExportingPng}
@@ -931,6 +987,7 @@ export default function App() {
                 onExportBackSvg={handleExportBackSvg}
                 onExportFrontPng={handleExportFrontPng}
                 onExportBackPng={handleExportBackPng}
+                onOpenCloudSave={() => setIsCloudSaveOpen(true)}
                 onPrint={handlePrint}
               />
             )}
@@ -938,14 +995,35 @@ export default function App() {
         </AnimatePresence>
       </main>
 
+      {/* User Feedback & Comment Section */}
+      <FeedbackSection
+        user={currentUser}
+        profile={userProfile}
+        defaultCompanyName={activeConfig.data.companyName}
+        onOpenAccount={() => setIsAccountModalOpen(true)}
+      />
+
       {/* Quiet Footer */}
-      <footer className="no-print border-t border-[#E2E6EA] mt-12">
+      <footer className="no-print border-t border-[#E2E6EA] mt-4">
         <div className="max-w-[1340px] mx-auto px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#5A626A]">
           <span>
             Card Atelier · {cards.length} Saved{' '}
             {cards.length === 1 ? 'Card' : 'Cards'} · {activeDimension.label}
           </span>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-4">
+            <button
+              type="button"
+              onClick={() =>
+                document
+                  .getElementById('feedback-section')
+                  ?.scrollIntoView({
+                    behavior: prefersReducedMotion ? 'auto' : 'smooth',
+                  })
+              }
+              className="hover:text-[#171A1D] transition-colors cursor-pointer"
+            >
+              Feedback
+            </button>
             <button
               type="button"
               onClick={handleExportFrontPng}
@@ -983,6 +1061,15 @@ export default function App() {
           onBeforeAccountDelete={handleBeforeAccountDelete}
         />
       )}
+
+      {/* Cloud Storage Export Modal (Google Drive, OneDrive, Dropbox, iCloud/Files) */}
+      <CloudSaveModal
+        isOpen={isCloudSaveOpen}
+        onClose={() => setIsCloudSaveOpen(false)}
+        config={activeConfig}
+        palette={activePalette}
+        dimension={activeDimension}
+      />
 
       {/* Exact Physical Millimeter Print Sheet (Rendered Only During window.print) */}
       <div className="hidden print-only-sheet" aria-hidden="true">

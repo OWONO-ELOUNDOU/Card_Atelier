@@ -28,7 +28,7 @@ import {
   updateDoc,
   where,
   writeBatch,
-} from 'firebase/firestore';
+} from 'firebase/firestore/lite';
 import {
   auth,
   db,
@@ -36,8 +36,23 @@ import {
   handleFirestoreError,
   OperationType,
 } from '../firebase';
-import type {CardDesignConfig, ColorPalette, UserProfileData} from '../types/card';
-import {sanitizeHexColor, sanitizeText} from '../utils/sanitization';
+import {DEFAULT_NFC_CONFIG, MAX_LINK_SHORTCUTS} from '../data/palettes';
+import type {
+  CardDesignConfig,
+  CardLinkShortcut,
+  ColorPalette,
+  LinkShortcutKind,
+  NfcConfig,
+  NfcTapAction,
+  UserFeedbackInput,
+  UserFeedbackRecord,
+  UserProfileData,
+} from '../types/card';
+import {
+  sanitizeHexColor,
+  sanitizeText,
+  sanitizeWebsiteUrl,
+} from '../utils/sanitization';
 
 const knownPersistedCardIds = new Set<string>();
 const inFlightProfileEnsure = new Map<string, Promise<UserProfileData>>();
@@ -64,6 +79,19 @@ const VALID_FONTS = new Set([
   'merriweather-jakarta',
 ]);
 const VALID_EMBLEMS = new Set(['aperture', 'prism', 'monolith', 'lattice']);
+const VALID_SHORTCUT_KINDS = new Set<LinkShortcutKind>([
+  'linkedin',
+  'github',
+  'portfolio',
+  'booking',
+  'whatsapp',
+  'custom',
+]);
+const VALID_NFC_ACTIONS = new Set<NfcTapAction>([
+  'vcard',
+  'website',
+  'shortcut',
+]);
 
 export function clearUserLocalStorage(uid?: string): void {
   try {
@@ -122,6 +150,64 @@ function normalizeCustomPaletteForFirestore(palette: ColorPalette) {
 function sanitizeCardId(rawId: string): string {
   const cleaned = rawId.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128);
   return cleaned || `card-${Date.now()}`;
+}
+
+function sanitizeShortcutId(rawId: unknown, index: number): string {
+  const cleaned = String(rawId ?? '')
+    .replace(/[^a-zA-Z0-9_-]/g, '-')
+    .slice(0, 64);
+  return cleaned || `lnk-${index + 1}`;
+}
+
+function normalizeLinkShortcutsForFirestore(
+  shortcuts?: CardLinkShortcut[],
+): CardLinkShortcut[] {
+  if (!Array.isArray(shortcuts)) return [];
+  const normalized: CardLinkShortcut[] = [];
+  for (
+    let i = 0;
+    i < shortcuts.length && normalized.length < MAX_LINK_SHORTCUTS;
+    i += 1
+  ) {
+    const item = shortcuts[i];
+    if (!item || typeof item !== 'object') continue;
+    const safeLabel = sanitizeText(String(item.label ?? ''), 32).trim();
+    const safeUrl = sanitizeWebsiteUrl(String(item.url ?? ''));
+    if (!safeLabel || !safeUrl) continue;
+    const safeKind: LinkShortcutKind = VALID_SHORTCUT_KINDS.has(item.kind)
+      ? item.kind
+      : 'custom';
+    normalized.push({
+      id: sanitizeShortcutId(item.id, i),
+      label: safeLabel,
+      url: safeUrl.slice(0, 200),
+      kind: safeKind,
+    });
+  }
+  return normalized;
+}
+
+function normalizeNfcConfigForFirestore(nfc?: Partial<NfcConfig>): NfcConfig {
+  const source = nfc ?? DEFAULT_NFC_CONFIG;
+  const safeAction: NfcTapAction =
+    source.tapAction && VALID_NFC_ACTIONS.has(source.tapAction)
+      ? source.tapAction
+      : 'vcard';
+  const rawPrimaryId =
+    typeof source.primaryShortcutId === 'string'
+      ? source.primaryShortcutId.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64)
+      : '';
+
+  return {
+    enabled: source.enabled !== false,
+    tapInstruction: sanitizeText(
+      String(source.tapInstruction ?? DEFAULT_NFC_CONFIG.tapInstruction),
+      60,
+    ),
+    tapAction: safeAction,
+    showBadgeOnBack: source.showBadgeOnBack !== false,
+    ...(rawPrimaryId ? {primaryShortcutId: rawPrimaryId} : {}),
+  };
 }
 
 export function formatFirebaseAuthError(error: unknown): string {
@@ -395,6 +481,17 @@ export async function fetchUserCards(uid: string): Promise<CardDesignConfig[]> {
         ? (raw.emblemId as CardDesignConfig['emblemId'])
         : 'aperture';
 
+      const nfcConfig = normalizeNfcConfigForFirestore(
+        raw.nfcConfig && typeof raw.nfcConfig === 'object'
+          ? (raw.nfcConfig as Partial<NfcConfig>)
+          : undefined,
+      );
+      const linkShortcuts = normalizeLinkShortcutsForFirestore(
+        Array.isArray(raw.linkShortcuts)
+          ? (raw.linkShortcuts as CardLinkShortcut[])
+          : undefined,
+      );
+
       return {
         id: sanitizeCardId(String(raw.id ?? docSnap.id)),
         ownerId: String(raw.ownerId ?? uid),
@@ -424,6 +521,8 @@ export async function fetchUserCards(uid: string): Promise<CardDesignConfig[]> {
         includeQrOnBack: raw.includeQrOnBack !== false,
         qrMode: raw.qrMode === 'website' ? 'website' : 'vcard',
         subtleGradient: raw.subtleGradient !== false,
+        nfcConfig,
+        linkShortcuts,
       };
     });
 
@@ -466,6 +565,8 @@ export async function saveCardToFirestore(
     includeQrOnBack: Boolean(card.includeQrOnBack),
     qrMode: card.qrMode,
     subtleGradient: Boolean(card.subtleGradient),
+    nfcConfig: normalizeNfcConfigForFirestore(card.nfcConfig),
+    linkShortcuts: normalizeLinkShortcutsForFirestore(card.linkShortcuts),
     updatedAt: serverTimestamp(),
   };
 
@@ -497,6 +598,8 @@ export async function saveCardToFirestore(
         includeQrOnBack: baseFields.includeQrOnBack,
         qrMode: baseFields.qrMode,
         subtleGradient: baseFields.subtleGradient,
+        nfcConfig: baseFields.nfcConfig,
+        linkShortcuts: baseFields.linkShortcuts,
         updatedAt: serverTimestamp(),
       };
       if (baseFields.customPalette) {
@@ -527,8 +630,100 @@ export async function deleteCardFromFirestore(cardId: string): Promise<void> {
   }
 }
 
+export async function fetchUserFeedback(
+  uid: string,
+): Promise<UserFeedbackRecord[]> {
+  const path = 'feedback';
+  try {
+    const feedbackQuery = query(
+      collection(db, path),
+      where('ownerId', '==', uid),
+      limit(20),
+    );
+    const snapshot = await getDocs(feedbackQuery);
+    const items: UserFeedbackRecord[] = snapshot.docs.map((docSnap) => {
+      const raw = docSnap.data();
+      const createdAt =
+        raw.createdAt instanceof Timestamp
+          ? raw.createdAt.toDate().toISOString()
+          : new Date().toISOString();
+      return {
+        id: sanitizeCardId(String(raw.id ?? docSnap.id)),
+        ownerId: String(raw.ownerId ?? uid),
+        fullName: sanitizeText(String(raw.fullName ?? ''), 80),
+        email: sanitizeText(String(raw.email ?? ''), 120),
+        companyName: sanitizeText(String(raw.companyName ?? ''), 80),
+        message: sanitizeText(String(raw.message ?? ''), 1000),
+        createdAt,
+      };
+    });
+    return items.sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function submitUserFeedback(
+  uid: string,
+  input: UserFeedbackInput,
+): Promise<UserFeedbackRecord> {
+  const safeName = sanitizeText(input.fullName.trim(), 80).trim();
+  const safeEmail = sanitizeText(input.email.trim(), 120).trim();
+  const safeCompany = sanitizeText(input.companyName.trim(), 80).trim();
+  const safeMessage = sanitizeText(input.message.trim(), 1000).trim();
+
+  if (!safeName) {
+    throw new Error('Please enter your full name.');
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(safeEmail)) {
+    throw new Error('Please enter a valid email address.');
+  }
+  if (safeMessage.length < 5) {
+    throw new Error('Please enter a feedback message of at least 5 characters.');
+  }
+
+  const safeId = `fb-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const path = `feedback/${safeId}`;
+
+  try {
+    await setDoc(doc(db, 'feedback', safeId), {
+      id: safeId,
+      ownerId: uid,
+      fullName: safeName,
+      email: safeEmail,
+      companyName: safeCompany,
+      message: safeMessage,
+      createdAt: serverTimestamp(),
+    });
+    return {
+      id: safeId,
+      ownerId: uid,
+      fullName: safeName,
+      email: safeEmail,
+      companyName: safeCompany,
+      message: safeMessage,
+      createdAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteUserFeedback(feedbackId: string): Promise<void> {
+  const safeId = sanitizeCardId(feedbackId);
+  const path = `feedback/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'feedback', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 /**
- * Permanently deletes the user's Firestore data (all owned cards + profile),
+ * Permanently deletes the user's Firestore data (all owned cards, feedback, and profile),
  * wipes browser caches, and deletes the Firebase Authentication account.
  * Performs re-authentication BEFORE deleting Firestore documents so cancelled
  * or invalid re-authentication never causes partial data loss.
@@ -563,33 +758,36 @@ export async function deleteUserAccount(
 
   // Step 2: Purge all Firestore records owned by the user while auth token is still valid
   if (user.emailVerified) {
-    const cardsRef = collection(db, 'cards');
-    let hasMore = true;
-    while (hasMore) {
-      let snapshot;
-      try {
-        snapshot = await getDocs(
-          query(cardsRef, where('ownerId', '==', user.uid), limit(100)),
-        );
-      } catch (error) {
-        handleFirestoreError(error, OperationType.LIST, 'cards');
-      }
+    const ownerCollections = ['cards', 'feedback'] as const;
+    for (const colName of ownerCollections) {
+      const colRef = collection(db, colName);
+      let hasMore = true;
+      while (hasMore) {
+        let snapshot;
+        try {
+          snapshot = await getDocs(
+            query(colRef, where('ownerId', '==', user.uid), limit(100)),
+          );
+        } catch (error) {
+          handleFirestoreError(error, OperationType.LIST, colName);
+        }
 
-      if (snapshot.empty) {
-        hasMore = false;
-        break;
-      }
+        if (snapshot.empty) {
+          hasMore = false;
+          break;
+        }
 
-      const batch = writeBatch(db);
-      snapshot.docs.forEach((docSnap) => {
-        batch.delete(docSnap.ref);
-      });
-      try {
-        await batch.commit();
-      } catch (error) {
-        handleFirestoreError(error, OperationType.DELETE, 'cards');
+        const batch = writeBatch(db);
+        snapshot.docs.forEach((docSnap) => {
+          batch.delete(docSnap.ref);
+        });
+        try {
+          await batch.commit();
+        } catch (error) {
+          handleFirestoreError(error, OperationType.DELETE, colName);
+        }
+        hasMore = snapshot.size === 100;
       }
-      hasMore = snapshot.size === 100;
     }
 
     const userDocPath = `users/${user.uid}`;

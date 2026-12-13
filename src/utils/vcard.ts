@@ -1,4 +1,9 @@
-import type {BusinessCardData, QrPayloadMode} from '../types/card';
+import type {
+  BusinessCardData,
+  CardDesignConfig,
+  CardLinkShortcut,
+  QrPayloadMode,
+} from '../types/card';
 import {escapeVCardField, sanitizeText, sanitizeWebsiteUrl} from './sanitization';
 
 /**
@@ -12,9 +17,13 @@ function extractPhoneNumbers(rawPhone: string): string[] {
 }
 
 /**
- * Formats a full vCard 3.0 payload for direct smartphone contact saving.
+ * Formats a full vCard 3.0 payload for direct smartphone contact saving,
+ * including optional digital NFC link shortcuts.
  */
-export function buildVCardPayload(data: BusinessCardData): string {
+export function buildVCardPayload(
+  data: BusinessCardData,
+  linkShortcuts: CardLinkShortcut[] = [],
+): string {
   const safeName = escapeVCardField(data.fullName.trim() || 'Contact');
   const nameParts = data.fullName.trim().split(/\s+/);
   const firstName = escapeVCardField(nameParts[0] || '');
@@ -55,6 +64,15 @@ export function buildVCardPayload(data: BusinessCardData): string {
     lines.push(`URL:${escapeVCardField(safeUrl)}`);
   }
 
+  for (const shortcut of linkShortcuts) {
+    const safeShortcutUrl = sanitizeWebsiteUrl(shortcut.url);
+    const safeLabel = sanitizeText(shortcut.label, 32).trim();
+    if (!safeShortcutUrl || !safeLabel) continue;
+    lines.push(
+      `X-SOCIALPROFILE;TYPE=${escapeVCardField(safeLabel)}:${escapeVCardField(safeShortcutUrl)}`,
+    );
+  }
+
   lines.push('END:VCARD');
   return lines.join('\r\n');
 }
@@ -65,12 +83,54 @@ export function buildVCardPayload(data: BusinessCardData): string {
 export function getQrPayload(
   data: BusinessCardData,
   mode: QrPayloadMode,
+  linkShortcuts: CardLinkShortcut[] = [],
 ): string {
   if (mode === 'website') {
     const safeUrl = sanitizeWebsiteUrl(data.website);
     return safeUrl || 'https://korsa-systems.com';
   }
-  return buildVCardPayload(data);
+  return buildVCardPayload(data, linkShortcuts);
+}
+
+/**
+ * Resolves the active NFC tap action payload (vCard .vcf, primary website, or chosen shortcut URL).
+ */
+export function getNfcTapPayload(config: CardDesignConfig): {
+  actionLabel: string;
+  targetUrl?: string;
+  payload: string;
+} {
+  const nfc = config.nfcConfig;
+  const shortcuts = config.linkShortcuts ?? [];
+
+  if (nfc?.tapAction === 'shortcut') {
+    const selected =
+      shortcuts.find((s) => s.id === nfc.primaryShortcutId) ?? shortcuts[0];
+    const safeUrl = selected ? sanitizeWebsiteUrl(selected.url) : '';
+    if (safeUrl && selected) {
+      return {
+        actionLabel: selected.label || 'Link Shortcut',
+        targetUrl: safeUrl,
+        payload: safeUrl,
+      };
+    }
+  }
+
+  if (nfc?.tapAction === 'website') {
+    const safeSite = sanitizeWebsiteUrl(config.data.website);
+    if (safeSite) {
+      return {
+        actionLabel: 'Website URL',
+        targetUrl: safeSite,
+        payload: safeSite,
+      };
+    }
+  }
+
+  return {
+    actionLabel: 'vCard Contact (.vcf)',
+    payload: buildVCardPayload(config.data, shortcuts),
+  };
 }
 
 /**

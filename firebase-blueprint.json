@@ -111,6 +111,69 @@
         "subtleGradient": {
           "type": "boolean"
         },
+        "nfcConfig": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "tapInstruction": {
+              "type": "string",
+              "maxLength": 60
+            },
+            "tapAction": {
+              "type": "string",
+              "enum": ["vcard", "website", "shortcut"]
+            },
+            "primaryShortcutId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-zA-Z0-9_\\-]+$"
+            },
+            "showBadgeOnBack": {
+              "type": "boolean"
+            }
+          },
+          "required": ["enabled", "tapInstruction", "tapAction", "showBadgeOnBack"]
+        },
+        "linkShortcuts": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-zA-Z0-9_\\-]+$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32
+              },
+              "url": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "linkedin",
+                  "github",
+                  "portfolio",
+                  "booking",
+                  "whatsapp",
+                  "custom"
+                ]
+              }
+            },
+            "required": ["id", "label", "url", "kind"]
+          }
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -138,6 +201,58 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UserFeedback": {
+      "title": "UserFeedback",
+      "description": "Feedback or comment submitted by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "companyName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "message": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "fullName",
+        "email",
+        "companyName",
+        "message",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -152,6 +267,12 @@
         "$ref": "#/entities/BusinessCard"
       },
       "description": "Created and redesigned business card designs scoped strictly to ownerId."
+    },
+    "/feedback/{feedbackId}": {
+      "schema": {
+        "$ref": "#/entities/UserFeedback"
+      },
+      "description": "User feedback submissions containing full name, email, company/business name, and message, scoped strictly to ownerId."
     }
   }
 }

@@ -1,11 +1,16 @@
-import {FONT_PAIRINGS} from '../data/palettes';
+import {DEFAULT_NFC_CONFIG, FONT_PAIRINGS} from '../data/palettes';
 import type {
   BrandEmblemId,
   CardDesignConfig,
   CardDimensionSpec,
   ColorPalette,
 } from '../types/card';
-import {escapeXml, isSafeRasterDataUrl, sanitizeHexColor} from './sanitization';
+import {
+  escapeXml,
+  isSafeRasterDataUrl,
+  sanitizeHexColor,
+  sanitizeWebsiteUrl,
+} from './sanitization';
 import {getQrPayload} from './vcard';
 import {buildQrPathData} from '../components/QrCodeMatrix';
 
@@ -244,9 +249,35 @@ export function generateBackCardSvg(
   const scanLabel =
     config.qrMode === 'vcard' ? 'Scan to save contact' : 'Scan to open website';
 
+  const shortcuts = (config.linkShortcuts ?? []).filter(
+    (s) => s.label.trim().length > 0 && Boolean(sanitizeWebsiteUrl(s.url)),
+  );
+  const nfc = config.nfcConfig ?? DEFAULT_NFC_CONFIG;
+  const showNfcBadge = nfc.enabled && nfc.showBadgeOnBack;
+  const nfcInstruction = escapeXml(
+    nfc.tapInstruction.trim() || 'Tap phone to save contact',
+  );
+  const shortcutsSummary = escapeXml(
+    shortcuts
+      .slice(0, 3)
+      .map((s) => s.label)
+      .join(' · '),
+  );
+
+  const renderSvgNfcIcon = (x: number, y: number, size: number, color: string) => {
+    const scale = size / 24;
+    const safeCol = escapeXml(color);
+    return `<g transform="translate(${x}, ${y}) scale(${scale.toFixed(3)})">
+      <rect x="3.5" y="4.5" width="7" height="15" rx="1.8" stroke="${safeCol}" stroke-width="1.7" fill="none"/>
+      <path d="M13.5 9.25C14.7 10.6 14.7 13.4 13.5 14.75" stroke="${safeCol}" stroke-width="1.7" stroke-linecap="round"/>
+      <path d="M16.5 7C18.7 9.7 18.7 14.3 16.5 17" stroke="${safeCol}" stroke-width="1.7" stroke-linecap="round"/>
+      <path d="M19.5 4.8C22.6 8.8 22.6 15.2 19.5 19.2" stroke="${safeCol}" stroke-width="1.7" stroke-linecap="round"/>
+    </g>`;
+  };
+
   let qrSection = '';
   if (config.includeQrOnBack) {
-    const qrPayload = getQrPayload(data, config.qrMode);
+    const qrPayload = getQrPayload(data, config.qrMode, shortcuts);
     const {moduleCount, pathData} = buildQrPathData(qrPayload);
     const boxSize = Math.round(Math.min(W, H) * 0.38);
     const qrSize = boxSize - 28;
@@ -268,6 +299,25 @@ export function generateBackCardSvg(
   const padX = Math.round(W * 0.085);
   const padY = Math.round(H * 0.13);
 
+  const nfcYOffset = shortcuts.length > 0 ? H - padY - 78 : H - padY - 56;
+  const nfcQrMarkup = showNfcBadge
+    ? `${renderSvgNfcIcon(padX, nfcYOffset - 15, 18, accentMark)}
+       <text x="${padX + 24}" y="${nfcYOffset}" fill="${escapeXml(accentMark)}" font-family="${bodyFont}" font-size="14" font-weight="500">${nfcInstruction}</text>`
+    : '';
+  const shortcutsQrMarkup =
+    shortcuts.length > 0
+      ? `<text x="${padX}" y="${H - padY - 52}" fill="${escapeXml(mutedText)}" font-family="${bodyFont}" font-size="13">${shortcutsSummary}</text>`
+      : '';
+
+  const nfcCenterMarkup = showNfcBadge
+    ? `${renderSvgNfcIcon(Math.round(W / 2 - 92), Math.round(H / 2 + 74), 16, accentMark)}
+       <text x="${Math.round(W / 2 + 10)}" y="${Math.round(H / 2 + 87)}" text-anchor="middle" fill="${escapeXml(accentMark)}" font-family="${bodyFont}" font-size="14" font-weight="500">${nfcInstruction}</text>`
+    : '';
+  const shortcutsCenterMarkup =
+    shortcuts.length > 0
+      ? `<text x="${Math.round(W / 2)}" y="${Math.round(H / 2 + (showNfcBadge ? 112 : 84))}" text-anchor="middle" fill="${escapeXml(mutedText)}" font-family="${bodyFont}" font-size="13">${shortcutsSummary}</text>`
+      : '';
+
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg width="${dimension.widthMm}mm" height="${dimension.heightMm}mm" viewBox="0 0 ${W} ${H}" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
@@ -284,6 +334,8 @@ export function generateBackCardSvg(
     ${renderSvgLogoBlock(config, padX, padY, 48, mainText, accentMark)}
     <text x="${padX + 62}" y="${padY + 26}" fill="${escapeXml(mainText)}" font-family="${displayFont}" font-size="27" font-weight="600">${companyName}</text>
     <text x="${padX + 62}" y="${padY + 50}" fill="${escapeXml(mutedText)}" font-family="${bodyFont}" font-size="15">${companyTagline}</text>
+    ${nfcQrMarkup}
+    ${shortcutsQrMarkup}
     <text x="${padX}" y="${H - padY - 26}" fill="${escapeXml(mainText)}" font-family="${bodyFont}" font-size="18" font-weight="500">${fullName}</text>
     <text x="${padX}" y="${H - padY}" fill="${escapeXml(mutedText)}" font-family="${bodyFont}" font-size="15">${website}</text>
     ${qrSection}
@@ -292,6 +344,8 @@ export function generateBackCardSvg(
     ${renderSvgLogoBlock(config, Math.round(W / 2 - 28), Math.round(H / 2 - 58), 56, mainText, accentMark)}
     <text x="${Math.round(W / 2)}" y="${Math.round(H / 2 + 24)}" text-anchor="middle" fill="${escapeXml(mainText)}" font-family="${displayFont}" font-size="28" font-weight="600">${companyName}</text>
     <text x="${Math.round(W / 2)}" y="${Math.round(H / 2 + 52)}" text-anchor="middle" fill="${escapeXml(mutedText)}" font-family="${bodyFont}" font-size="16">${companyTagline}</text>
+    ${nfcCenterMarkup}
+    ${shortcutsCenterMarkup}
   `
   }
 </svg>`;

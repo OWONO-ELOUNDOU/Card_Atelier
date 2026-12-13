@@ -134,6 +134,43 @@ service cloud.firestore {
         && (!('isDarkFront' in palette) || palette.isDarkFront is bool);
     }
 
+    function isValidLinkShortcut(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'label', 'url', 'kind'])
+        && item.keys().hasOnly(['id', 'label', 'url', 'kind'])
+        && isValidId(item.id)
+        && item.id.size() <= 64
+        && item.label is string
+        && item.label.size() >= 1
+        && item.label.size() <= 32
+        && item.url is string
+        && item.url.size() >= 1
+        && item.url.size() <= 200
+        && item.url.matches('^https?://.*')
+        && item.kind in ['linkedin', 'github', 'portfolio', 'booking', 'whatsapp', 'custom'];
+    }
+
+    function isValidLinkShortcutsList(shortcuts) {
+      return shortcuts is list
+        && shortcuts.size() <= 4
+        && (shortcuts.size() < 1 || isValidLinkShortcut(shortcuts[0]))
+        && (shortcuts.size() < 2 || isValidLinkShortcut(shortcuts[1]))
+        && (shortcuts.size() < 3 || isValidLinkShortcut(shortcuts[2]))
+        && (shortcuts.size() < 4 || isValidLinkShortcut(shortcuts[3]));
+    }
+
+    function isValidNfcConfig(nfc) {
+      return nfc is map
+        && nfc.keys().hasAll(['enabled', 'tapInstruction', 'tapAction', 'showBadgeOnBack'])
+        && nfc.keys().hasOnly(['enabled', 'tapInstruction', 'tapAction', 'primaryShortcutId', 'showBadgeOnBack'])
+        && nfc.enabled is bool
+        && nfc.tapInstruction is string
+        && nfc.tapInstruction.size() <= 60
+        && nfc.tapAction in ['vcard', 'website', 'shortcut']
+        && (!('primaryShortcutId' in nfc) || (isValidId(nfc.primaryShortcutId) && nfc.primaryShortcutId.size() <= 64))
+        && nfc.showBadgeOnBack is bool;
+    }
+
     function isValidCard(data, cardId) {
       return data.keys().hasAll([
           'id',
@@ -171,6 +208,8 @@ service cloud.firestore {
           'includeQrOnBack',
           'qrMode',
           'subtleGradient',
+          'nfcConfig',
+          'linkShortcuts',
           'createdAt',
           'updatedAt'
         ])
@@ -192,8 +231,48 @@ service cloud.firestore {
         && data.includeQrOnBack is bool
         && data.qrMode in ['vcard', 'website']
         && data.subtleGradient is bool
+        && (!('nfcConfig' in data) || isValidNfcConfig(data.nfcConfig))
+        && (!('linkShortcuts' in data) || isValidLinkShortcutsList(data.linkShortcuts))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidFeedback(data, feedbackId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'fullName',
+          'email',
+          'companyName',
+          'message',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'fullName',
+          'email',
+          'companyName',
+          'message',
+          'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == feedbackId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.fullName is string
+        && data.fullName.size() >= 1
+        && data.fullName.size() <= 80
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 120
+        && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && data.companyName is string
+        && data.companyName.size() <= 80
+        && data.message is string
+        && data.message.size() >= 5
+        && data.message.size() <= 1000
+        && data.createdAt is timestamp;
     }
 
     // Private User Profiles (Owner-only PII isolation, no collection list)
@@ -257,9 +336,28 @@ service cloud.firestore {
           'includeQrOnBack',
           'qrMode',
           'subtleGradient',
+          'nfcConfig',
+          'linkShortcuts',
           'updatedAt'
         ]);
       allow delete: if isValidId(cardId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // User Feedback & Comments (Owner-scoped PII isolation, immutable once submitted)
+    match /feedback/{feedbackId} {
+      allow get: if isValidId(feedbackId)
+        && isSignedIn()
+        && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn()
+        && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(feedbackId)
+        && isVerifiedUser()
+        && isValidFeedback(incoming(), feedbackId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(feedbackId)
         && isVerifiedUser()
         && existing().ownerId == request.auth.uid;
     }

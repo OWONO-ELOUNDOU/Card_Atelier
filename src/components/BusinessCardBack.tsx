@@ -1,13 +1,15 @@
 import React from 'react';
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
-import {FONT_PAIRINGS} from '../data/palettes';
+import {DEFAULT_NFC_CONFIG, FONT_PAIRINGS} from '../data/palettes';
 import type {
   CardDesignConfig,
   CardDimensionSpec,
   ColorPalette,
 } from '../types/card';
+import {sanitizeWebsiteUrl} from '../utils/sanitization';
 import {getQrPayload} from '../utils/vcard';
 import {BrandMark} from './BrandMark';
+import {NfcWaveIcon} from './NfcIcons';
 import {QrCodeMatrix} from './QrCodeMatrix';
 
 interface BusinessCardBackProps {
@@ -19,8 +21,8 @@ interface BusinessCardBackProps {
 }
 
 /**
- * Renders the back face of the business card with harmonious brand signature
- * and an optional live scannable vector QR code.
+ * Renders the back face of the business card with harmonious brand signature,
+ * optional live scannable vector QR code, and NFC tap indicator.
  */
 export const BusinessCardBack: React.FC<BusinessCardBackProps> = React.memo(({
   config,
@@ -50,7 +52,14 @@ export const BusinessCardBack: React.FC<BusinessCardBackProps> = React.memo(({
       : palette.backMutedText
     : palette.secondary;
 
-  const qrValue = getQrPayload(data, config.qrMode);
+  const shortcuts = (config.linkShortcuts ?? []).filter(
+    (s) => s.label.trim().length > 0 && Boolean(sanitizeWebsiteUrl(s.url)),
+  );
+  const nfc = config.nfcConfig ?? DEFAULT_NFC_CONFIG;
+  const showNfcBadge = nfc.enabled && nfc.showBadgeOnBack;
+  const tapLabel = nfc.tapInstruction.trim() || 'Tap phone to save contact';
+
+  const qrValue = getQrPayload(data, config.qrMode, shortcuts);
   const qrForeground =
     palette.isDarkFront && isInverse
       ? '#192127'
@@ -124,19 +133,49 @@ export const BusinessCardBack: React.FC<BusinessCardBackProps> = React.memo(({
               </div>
             </div>
 
-            <div className="flex flex-col gap-0.5">
-              <span
-                className="text-[clamp(0.64rem,1.1vw,0.78rem)] font-medium truncate"
-                style={{color: mainText}}
-              >
-                {data.fullName}
-              </span>
-              <span
-                className="text-[clamp(0.56rem,0.98vw,0.68rem)] truncate"
-                style={{color: mutedText}}
-              >
-                {data.website}
-              </span>
+            <div className="flex flex-col gap-1 min-w-0">
+              {showNfcBadge && (
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <NfcWaveIcon
+                    color={accentMark}
+                    size={13}
+                    className="shrink-0"
+                  />
+                  <span
+                    className="text-[clamp(0.5rem,0.88vw,0.64rem)] font-medium truncate"
+                    style={{color: accentMark}}
+                  >
+                    {tapLabel}
+                  </span>
+                </div>
+              )}
+
+              {shortcuts.length > 0 && (
+                <div
+                  className="text-[clamp(0.48rem,0.82vw,0.6rem)] truncate"
+                  style={{color: mutedText}}
+                >
+                  {shortcuts
+                    .slice(0, 3)
+                    .map((s) => s.label)
+                    .join(' · ')}
+                </div>
+              )}
+
+              <div className="flex flex-col gap-0.5 pt-0.5">
+                <span
+                  className="text-[clamp(0.64rem,1.1vw,0.78rem)] font-medium truncate"
+                  style={{color: mainText}}
+                >
+                  {data.fullName}
+                </span>
+                <span
+                  className="text-[clamp(0.56rem,0.98vw,0.68rem)] truncate"
+                  style={{color: mutedText}}
+                >
+                  {data.website}
+                </span>
+              </div>
             </div>
           </div>
 
@@ -197,6 +236,28 @@ export const BusinessCardBack: React.FC<BusinessCardBackProps> = React.memo(({
               </p>
             )}
           </div>
+          {showNfcBadge && (
+            <div className="mt-1 flex items-center justify-center gap-1.5">
+              <NfcWaveIcon color={accentMark} size={14} className="shrink-0" />
+              <span
+                className="text-[clamp(0.54rem,0.92vw,0.68rem)] font-medium"
+                style={{color: accentMark}}
+              >
+                {tapLabel}
+              </span>
+            </div>
+          )}
+          {shortcuts.length > 0 && (
+            <p
+              className="text-[clamp(0.5rem,0.85vw,0.62rem)] max-w-full truncate"
+              style={{color: mutedText}}
+            >
+              {shortcuts
+                .slice(0, 3)
+                .map((s) => s.label)
+                .join(' · ')}
+            </p>
+          )}
         </div>
       )}
     </div>

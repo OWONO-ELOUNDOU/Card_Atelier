@@ -1,6 +1,7 @@
 import React, {useState} from 'react';
-import {RotateCw, Ruler} from 'lucide-react';
+import {Download, ExternalLink, RotateCw, Ruler} from 'lucide-react';
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
+import {DEFAULT_NFC_CONFIG} from '../data/palettes';
 import type {
   CardDesignConfig,
   CardDimensionSpec,
@@ -8,8 +9,11 @@ import type {
   ColorPalette,
   StageViewMode,
 } from '../types/card';
+import {sanitizeFilename, sanitizeWebsiteUrl} from '../utils/sanitization';
+import {downloadTextFile, getNfcTapPayload} from '../utils/vcard';
 import {BusinessCardBack} from './BusinessCardBack';
 import {BusinessCardFront} from './BusinessCardFront';
+import {NfcWaveIcon, ShortcutKindIcon} from './NfcIcons';
 
 interface InteractiveCardStageProps {
   config: CardDesignConfig;
@@ -58,6 +62,26 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
   };
 
   const isSquare = dimension.id === 'square-modern';
+  const activeNfc = config.nfcConfig ?? DEFAULT_NFC_CONFIG;
+  const validShortcuts = (config.linkShortcuts ?? [])
+    .map((s) => ({...s, safeUrl: sanitizeWebsiteUrl(s.url)}))
+    .filter((s) => s.label.trim().length > 0 && Boolean(s.safeUrl));
+  const tapPayload = getNfcTapPayload({
+    ...config,
+    nfcConfig: activeNfc,
+    linkShortcuts: config.linkShortcuts ?? [],
+  });
+  const [tapPreviewVisible, setTapPreviewVisible] = useState(false);
+
+  const handleSimulateNfcTap = () => {
+    if (tapPayload.targetUrl) {
+      setTapPreviewVisible((prev) => !prev);
+      return;
+    }
+    const slug = sanitizeFilename(config.data.fullName);
+    downloadTextFile(tapPayload.payload, `${slug}.vcf`, 'text/vcard;charset=utf-8');
+    setTapPreviewVisible(true);
+  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -287,6 +311,89 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
           )}
         </AnimatePresence>
       </div>
+
+      {/* Digital NFC Tap & Link Shortcuts Preview Strip */}
+      {(activeNfc.enabled || validShortcuts.length > 0) && (
+        <div className="rounded-2xl border border-[#E2E6EA] bg-white px-4 py-3.5 flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg border border-[#DCE0E5] bg-[#F6F7F8] flex items-center justify-center text-[#1E2D2A] shrink-0">
+                <NfcWaveIcon color="#1E2D2A" size={16} />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-[#171A1D] truncate">
+                  {activeNfc.enabled
+                    ? activeNfc.tapInstruction || 'Tap phone to save contact'
+                    : 'Digital Link Shortcuts'}
+                </div>
+                <div className="text-[11px] text-[#5A626A] truncate">
+                  {activeNfc.enabled
+                    ? `Tap opens ${tapPayload.actionLabel}`
+                    : `${validShortcuts.length} active ${validShortcuts.length === 1 ? 'shortcut' : 'shortcuts'}`}
+                </div>
+              </div>
+            </div>
+
+            {activeNfc.enabled && (
+              <button
+                type="button"
+                onClick={handleSimulateNfcTap}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCE0E5] bg-[#FAFBFD] text-xs font-medium text-[#171A1D] hover:bg-[#F1F3F5] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                {tapPayload.targetUrl ? (
+                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+                <span>
+                  {tapPayload.targetUrl ? 'Preview NFC Tap' : 'Test vCard Tap'}
+                </span>
+              </button>
+            )}
+          </div>
+
+          {tapPreviewVisible && (
+            <div className="rounded-xl border border-[#E6E9ED] bg-[#FAFBFD] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-[#4D555E]">
+                {tapPayload.targetUrl
+                  ? `NFC tap launches ${tapPayload.actionLabel}:`
+                  : 'vCard (.vcf) with embedded shortcuts downloaded.'}
+              </span>
+              {tapPayload.targetUrl && (
+                <a
+                  href={tapPayload.targetUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-[#1E2D2A] hover:underline break-all"
+                >
+                  <span>{tapPayload.targetUrl}</span>
+                  <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                </a>
+              )}
+            </div>
+          )}
+
+          {validShortcuts.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[#ECEFF2]">
+              {validShortcuts.map((shortcut) => (
+                <a
+                  key={shortcut.id}
+                  href={shortcut.safeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#DCE0E5] bg-white text-xs font-medium text-[#171A1D] hover:bg-[#F5F7F8] transition-colors whitespace-nowrap"
+                >
+                  <ShortcutKindIcon
+                    kind={shortcut.kind}
+                    className="w-3.5 h-3.5 text-[#1E2D2A]"
+                  />
+                  <span>{shortcut.label}</span>
+                </a>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

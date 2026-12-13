@@ -72,6 +72,31 @@ export interface ColorPalette {
 
 export type CardSourceType = 'created' | 'redesigned';
 
+export type LinkShortcutKind =
+  | 'linkedin'
+  | 'github'
+  | 'portfolio'
+  | 'booking'
+  | 'whatsapp'
+  | 'custom';
+
+export interface CardLinkShortcut {
+  id: string;
+  label: string;
+  url: string;
+  kind: LinkShortcutKind;
+}
+
+export type NfcTapAction = 'vcard' | 'website' | 'shortcut';
+
+export interface NfcConfig {
+  enabled: boolean;
+  tapInstruction: string;
+  tapAction: NfcTapAction;
+  primaryShortcutId?: string;
+  showBadgeOnBack: boolean;
+}
+
 export interface CardDesignConfig {
   id: string;
   ownerId?: string;
@@ -92,6 +117,8 @@ export interface CardDesignConfig {
   includeQrOnBack: boolean;
   qrMode: QrPayloadMode;
   subtleGradient: boolean;
+  nfcConfig?: NfcConfig;
+  linkShortcuts?: CardLinkShortcut[];
 }
 
 export interface UserProfileData {
@@ -99,6 +126,19 @@ export interface UserProfileData {
   displayName: string;
   businessName: string;
   email: string;
+}
+
+export interface UserFeedbackInput {
+  fullName: string;
+  email: string;
+  companyName: string;
+  message: string;
+}
+
+export interface UserFeedbackRecord extends UserFeedbackInput {
+  id: string;
+  ownerId: string;
+  createdAt: string;
 }
 
 export interface UploadedCardAnalysis {

@@ -1,5 +1,5 @@
 import React from 'react';
-import {Download, Printer} from 'lucide-react';
+import {Cloud, Download, Printer} from 'lucide-react';
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {CARD_DIMENSIONS} from '../data/palettes';
 import type {
@@ -24,6 +24,7 @@ interface PrintSheetViewProps {
   onExportBackSvg: () => void;
   onExportFrontPng: () => void;
   onExportBackPng: () => void;
+  onOpenCloudSave: () => void;
   onPrint: () => void;
 }
 
@@ -43,6 +44,7 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
   onExportBackSvg,
   onExportFrontPng,
   onExportBackPng,
+  onOpenCloudSave,
   onPrint,
 }) => {
   const prefersReducedMotion = useReducedMotion();
@@ -62,14 +64,24 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onPrint}
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#1E2D2A] text-xs font-medium text-white hover:bg-[#2B3F3B] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-        >
-          <Printer className="w-4 h-4" aria-hidden="true" />
-          <span>Print Sheet ({dimension.label})</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenCloudSave}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-[#DCE0E5] bg-white text-xs font-medium text-[#171A1D] hover:bg-[#F5F7F8] transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Cloud className="w-4 h-4" aria-hidden="true" />
+            <span>Save to Cloud</span>
+          </button>
+          <button
+            type="button"
+            onClick={onPrint}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#1E2D2A] text-xs font-medium text-white hover:bg-[#2B3F3B] transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Printer className="w-4 h-4" aria-hidden="true" />
+            <span>Print Sheet ({dimension.label})</span>
+          </button>
+        </div>
       </div>
 
       {/* Print Controls Bar */}

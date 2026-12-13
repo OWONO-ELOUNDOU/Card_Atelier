@@ -1,10 +1,15 @@
 import React, {useRef, useState} from 'react';
 import {
+  Check,
   ChevronDown,
+  Cloud,
+  Copy,
   Download,
   ImagePlus,
+  Plus,
   Printer,
   RotateCcw,
+  Smartphone,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -13,19 +18,32 @@ import {
   CARD_DIMENSIONS,
   CARD_LAYOUTS,
   CURATED_PALETTES,
+  DEFAULT_NFC_CONFIG,
   FONT_PAIRINGS,
+  MAX_LINK_SHORTCUTS,
+  NFC_INSTRUCTION_PRESETS,
 } from '../data/palettes';
 import type {
   BrandEmblemId,
   BusinessCardData,
   CardDesignConfig,
   CardDimensionSpec,
+  CardLinkShortcut,
   ColorPalette,
   FontPairingId,
+  LinkShortcutKind,
+  NfcConfig,
+  NfcTapAction,
 } from '../types/card';
 import {buildCustomPalette, optimizeLogoImageFile} from '../utils/colorTools';
-import {sanitizeText, validateImageUpload} from '../utils/sanitization';
+import {
+  sanitizeText,
+  sanitizeWebsiteUrl,
+  validateImageUpload,
+} from '../utils/sanitization';
+import {getNfcTapPayload} from '../utils/vcard';
 import {BrandMark} from './BrandMark';
+import {NfcWaveIcon, ShortcutKindIcon} from './NfcIcons';
 
 interface CustomizerPanelProps {
   config: CardDesignConfig;
@@ -37,12 +55,30 @@ interface CustomizerPanelProps {
   onExportFrontPng: () => void;
   onExportBackPng: () => void;
   onDownloadVCard: () => void;
+  onOpenCloudSave: () => void;
   onOpenPrintTab: () => void;
   onResetCurrent: () => void;
   isExportingPng: boolean;
 }
 
-type InspectorTab = 'content' | 'design' | 'export';
+type InspectorTab = 'content' | 'design' | 'nfc' | 'export';
+
+const SHORTCUT_TEMPLATES: {
+  kind: LinkShortcutKind;
+  label: string;
+  placeholderUrl: string;
+}[] = [
+  {kind: 'linkedin', label: 'LinkedIn', placeholderUrl: 'https://linkedin.com/in/username'},
+  {kind: 'booking', label: 'Book Call', placeholderUrl: 'https://cal.com/username'},
+  {kind: 'portfolio', label: 'Portfolio', placeholderUrl: 'https://portfolio.example.com'},
+  {kind: 'github', label: 'GitHub', placeholderUrl: 'https://github.com/username'},
+  {kind: 'whatsapp', label: 'WhatsApp', placeholderUrl: 'https://wa.me/15552345678'},
+  {kind: 'custom', label: 'Custom Link', placeholderUrl: 'https://example.com'},
+];
+
+function createShortcutId(): string {
+  return `lnk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+}
 
 const EMBLEM_OPTIONS: {id: BrandEmblemId; label: string}[] = [
   {id: 'aperture', label: 'Aperture'},
@@ -88,6 +124,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
   onExportFrontPng,
   onExportBackPng,
   onDownloadVCard,
+  onOpenCloudSave,
   onOpenPrintTab,
   onResetCurrent,
   isExportingPng,
@@ -96,12 +133,86 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
   const [tab, setTab] = useState<InspectorTab>('content');
   const [logoError, setLogoError] = useState<string | null>(null);
   const [isDraggingLogo, setIsDraggingLogo] = useState(false);
+  const [copiedPayload, setCopiedPayload] = useState(false);
   const logoInputRef = useRef<HTMLInputElement>(null);
 
   const pxWidth = Math.round((activeDimension.widthMm / 25.4) * 300);
   const pxHeight = Math.round((activeDimension.heightMm / 25.4) * 300);
   const selectedFontPair =
     FONT_PAIRINGS.find((f) => f.id === config.fontPairingId) ?? FONT_PAIRINGS[0];
+  const activeNfc: NfcConfig = config.nfcConfig ?? DEFAULT_NFC_CONFIG;
+  const shortcuts: CardLinkShortcut[] = config.linkShortcuts ?? [];
+  const nfcPayloadInfo = getNfcTapPayload({
+    ...config,
+    nfcConfig: activeNfc,
+    linkShortcuts: shortcuts,
+  });
+
+  const updateNfcConfig = (updater: (prevNfc: NfcConfig) => NfcConfig) => {
+    onUpdateConfig((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      nfcConfig: updater(prev.nfcConfig ?? DEFAULT_NFC_CONFIG),
+    }));
+  };
+
+  const handleAddShortcut = (template: (typeof SHORTCUT_TEMPLATES)[number]) => {
+    if (shortcuts.length >= MAX_LINK_SHORTCUTS) return;
+    const nextShortcut: CardLinkShortcut = {
+      id: createShortcutId(),
+      label: template.label,
+      url: template.placeholderUrl,
+      kind: template.kind,
+    };
+    onUpdateConfig((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      linkShortcuts: [...(prev.linkShortcuts ?? []), nextShortcut],
+    }));
+  };
+
+  const handleUpdateShortcut = (
+    id: string,
+    patch: Partial<CardLinkShortcut>,
+  ) => {
+    onUpdateConfig((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      linkShortcuts: (prev.linkShortcuts ?? []).map((item) =>
+        item.id === id ? {...item, ...patch} : item,
+      ),
+    }));
+  };
+
+  const handleRemoveShortcut = (id: string) => {
+    onUpdateConfig((prev) => {
+      const remaining = (prev.linkShortcuts ?? []).filter((item) => item.id !== id);
+      const currentNfc = prev.nfcConfig ?? DEFAULT_NFC_CONFIG;
+      const nextPrimaryId =
+        currentNfc.primaryShortcutId === id
+          ? remaining[0]?.id
+          : currentNfc.primaryShortcutId;
+      return {
+        ...prev,
+        updatedAt: new Date().toISOString(),
+        linkShortcuts: remaining,
+        nfcConfig: {
+          ...currentNfc,
+          ...(nextPrimaryId ? {primaryShortcutId: nextPrimaryId} : {primaryShortcutId: undefined}),
+        },
+      };
+    });
+  };
+
+  const handleCopyNfcPayload = async () => {
+    try {
+      await navigator.clipboard.writeText(nfcPayloadInfo.payload);
+      setCopiedPayload(true);
+      window.setTimeout(() => setCopiedPayload(false), 1800);
+    } catch {
+      // Ignore clipboard unavailability cleanly
+    }
+  };
 
   const handleFieldChange = (
     key: keyof BusinessCardData,
@@ -199,13 +310,14 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
         <div
           role="tablist"
           aria-label="Inspector sections"
-          className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#EAECEF] border border-[#DDE1E6] flex-1"
+          className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#EAECEF] border border-[#DDE1E6] flex-1"
         >
           {(
             [
               {id: 'content', label: 'Content'},
               {id: 'design', label: 'Design'},
-              {id: 'export', label: 'Download'},
+              {id: 'nfc', label: 'NFC'},
+              {id: 'export', label: 'Export'},
             ] as const
           ).map((item) => {
             const active = tab === item.id;
@@ -460,6 +572,33 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                 </motion.div>
               )}
             </AnimatePresence>
+          </div>
+
+          <div className="h-px bg-[#ECEFF2]" />
+
+          {/* Quick Jump to Digital NFC & Link Shortcuts */}
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-[#E6E9ED] bg-[#FAFBFD] px-3 py-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg border border-[#DCE0E5] bg-white flex items-center justify-center text-[#1E2D2A] shrink-0">
+                <Smartphone className="w-4 h-4" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-[#171A1D] truncate">
+                  Digital NFC & Link Shortcuts
+                </div>
+                <div className="text-[11px] text-[#5A626A] truncate">
+                  {activeNfc.enabled ? activeNfc.tapInstruction : 'NFC disabled'} ·{' '}
+                  {shortcuts.length} {shortcuts.length === 1 ? 'link' : 'links'}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setTab('nfc')}
+              className="px-2.5 py-1.5 rounded-lg border border-[#DCE0E5] bg-white text-[11px] font-medium text-[#171A1D] hover:bg-[#F4F6F7] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              Configure
+            </button>
           </div>
         </motion.div>
       )}
@@ -872,7 +1011,358 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
         </motion.div>
       )}
 
-      {/* TAB 3: EXPORT & PRINT */}
+      {/* TAB 3: DIGITAL NFC & LINK SHORTCUTS */}
+      {tab === 'nfc' && (
+        <motion.div
+          key="tab-nfc"
+          initial={prefersReducedMotion ? false : {opacity: 0, y: 6}}
+          animate={{opacity: 1, y: 0}}
+          exit={prefersReducedMotion ? undefined : {opacity: 0, y: -4}}
+          transition={{
+            duration: prefersReducedMotion ? 0 : 0.16,
+            ease: [0.16, 1, 0.3, 1],
+          }}
+          className="flex flex-col gap-5"
+        >
+          {/* NFC Tap Settings */}
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <NfcWaveIcon color="#1E2D2A" size={16} className="shrink-0" />
+                <h3 className="font-display text-xs font-semibold text-[#171A1D] truncate">
+                  Digital NFC vCard Tap
+                </h3>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={activeNfc.enabled}
+                onClick={() =>
+                  updateNfcConfig((prev) => ({
+                    ...prev,
+                    enabled: !prev.enabled,
+                  }))
+                }
+                className={`px-3 py-1 rounded-md text-xs font-medium border transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
+                  activeNfc.enabled
+                    ? 'bg-[#1E2D2A] text-white border-[#1E2D2A]'
+                    : 'bg-[#FAFBFD] text-[#5A626A] border-[#DCE0E5]'
+                }`}
+              >
+                {activeNfc.enabled ? 'Enabled' : 'Disabled'}
+              </button>
+            </div>
+
+            {activeNfc.enabled && (
+              <div className="flex flex-col gap-3">
+                <label className="flex flex-col gap-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-[#4D555E]">
+                      Tap Instruction Label
+                    </span>
+                    <span className="font-mono text-[10px] text-[#6B747D] tabular-nums">
+                      {activeNfc.tapInstruction.length}/60
+                    </span>
+                  </div>
+                  <input
+                    type="text"
+                    maxLength={60}
+                    value={activeNfc.tapInstruction}
+                    onChange={(e) =>
+                      updateNfcConfig((prev) => ({
+                        ...prev,
+                        tapInstruction: sanitizeText(e.target.value, 60),
+                      }))
+                    }
+                    placeholder="Tap phone to save contact"
+                    className="w-full rounded-lg border border-[#DCE0E5] bg-[#FAFBFD] px-3 py-2 text-xs text-[#171A1D] focus:border-[#1E2D2A] focus:bg-white focus:outline-none transition-colors"
+                  />
+                </label>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {NFC_INSTRUCTION_PRESETS.map((preset) => {
+                    const selected = activeNfc.tapInstruction === preset;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() =>
+                          updateNfcConfig((prev) => ({
+                            ...prev,
+                            tapInstruction: preset,
+                          }))
+                        }
+                        className={`px-2 py-1 rounded-md border text-[10px] font-medium transition-colors cursor-pointer ${
+                          selected
+                            ? 'border-[#1E2D2A] bg-[#F5F7F6] text-[#171A1D]'
+                            : 'border-[#E6E9ED] text-[#5A626A] hover:border-[#C5CCD3]'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11px] font-medium text-[#4D555E]">
+                    Primary Tap Action
+                  </span>
+                  <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#EAECEF] border border-[#DDE1E6]">
+                    {(
+                      [
+                        {id: 'vcard', label: 'vCard'},
+                        {id: 'website', label: 'Website'},
+                        {id: 'shortcut', label: 'Shortcut'},
+                      ] as const
+                    ).map((option) => {
+                      const active = activeNfc.tapAction === option.id;
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          onClick={() =>
+                            updateNfcConfig((prev) => ({
+                              ...prev,
+                              tapAction: option.id as NfcTapAction,
+                              primaryShortcutId:
+                                option.id === 'shortcut'
+                                  ? prev.primaryShortcutId ?? shortcuts[0]?.id
+                                  : prev.primaryShortcutId,
+                            }))
+                          }
+                          className={`px-2 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                            active
+                              ? 'bg-white text-[#171A1D] shadow-xs'
+                              : 'text-[#5A626A] hover:text-[#171A1D]'
+                          }`}
+                        >
+                          {option.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {activeNfc.tapAction === 'shortcut' && (
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[11px] font-medium text-[#4D555E]">
+                      Target Shortcut on Tap
+                    </span>
+                    {shortcuts.length > 0 ? (
+                      <div className="relative">
+                        <select
+                          aria-label="Target Shortcut on Tap"
+                          value={activeNfc.primaryShortcutId ?? shortcuts[0]?.id}
+                          onChange={(e) =>
+                            updateNfcConfig((prev) => ({
+                              ...prev,
+                              primaryShortcutId: e.target.value,
+                            }))
+                          }
+                          className="w-full appearance-none rounded-lg border border-[#DCE0E5] bg-[#FAFBFD] pl-3 pr-8 py-2 text-xs text-[#171A1D] focus:border-[#1E2D2A] focus:bg-white focus:outline-none cursor-pointer"
+                        >
+                          {shortcuts.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.label || 'Untitled Shortcut'}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown
+                          className="w-3.5 h-3.5 text-[#5A626A] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                          aria-hidden="true"
+                        />
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-[#5A626A]">
+                        Add a link shortcut below to bind it to NFC tap.
+                      </p>
+                    )}
+                  </label>
+                )}
+
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <span className="text-xs text-[#3D444B]">
+                    Show NFC prompt on card back
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={activeNfc.showBadgeOnBack}
+                    onClick={() =>
+                      updateNfcConfig((prev) => ({
+                        ...prev,
+                        showBadgeOnBack: !prev.showBadgeOnBack,
+                      }))
+                    }
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer shrink-0 ${
+                      activeNfc.showBadgeOnBack
+                        ? 'bg-[#1E2D2A] text-white border-[#1E2D2A]'
+                        : 'bg-[#FAFBFD] text-[#5A626A] border-[#DCE0E5]'
+                    }`}
+                  >
+                    {activeNfc.showBadgeOnBack ? 'Visible' : 'Hidden'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="h-px bg-[#ECEFF2]" />
+
+          {/* Link Shortcuts Manager */}
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display text-xs font-semibold text-[#171A1D]">
+                Link Shortcuts
+              </h3>
+              <span className="font-mono text-[11px] text-[#5A626A] tabular-nums">
+                {shortcuts.length} / {MAX_LINK_SHORTCUTS}
+              </span>
+            </div>
+
+            <p className="text-[11px] text-[#5A626A] leading-relaxed">
+              Shortcuts are embedded directly into your vCard (.vcf), QR code, and digital tap preview.
+            </p>
+
+            {shortcuts.length < MAX_LINK_SHORTCUTS && (
+              <div className="flex flex-wrap gap-1.5">
+                {SHORTCUT_TEMPLATES.map((template) => (
+                  <button
+                    key={template.kind}
+                    type="button"
+                    onClick={() => handleAddShortcut(template)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#DCE0E5] bg-white text-[11px] font-medium text-[#171A1D] hover:bg-[#F5F7F8] transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Plus className="w-3 h-3 text-[#5A626A]" aria-hidden="true" />
+                    <ShortcutKindIcon kind={template.kind} className="w-3 h-3 text-[#1E2D2A]" />
+                    <span>{template.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {shortcuts.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[#CFD5DC] bg-[#FAFBFD] px-3.5 py-4 text-center text-xs text-[#5A626A]">
+                No link shortcuts added yet. Choose a preset above to attach booking, LinkedIn, or portfolio links.
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2.5">
+                {shortcuts.map((shortcut) => {
+                  const validUrl = sanitizeWebsiteUrl(shortcut.url);
+                  return (
+                    <div
+                      key={shortcut.id}
+                      className="rounded-xl border border-[#E6E9ED] bg-[#FAFBFD] p-3 flex flex-col gap-2"
+                    >
+                      <div className="flex items-center gap-2">
+                        <div className="relative w-28 shrink-0">
+                          <select
+                            aria-label="Shortcut type"
+                            value={shortcut.kind}
+                            onChange={(e) =>
+                              handleUpdateShortcut(shortcut.id, {
+                                kind: e.target.value as LinkShortcutKind,
+                              })
+                            }
+                            className="w-full appearance-none rounded-lg border border-[#DCE0E5] bg-white pl-2.5 pr-6 py-1.5 text-[11px] font-medium text-[#171A1D] focus:border-[#1E2D2A] focus:outline-none cursor-pointer"
+                          >
+                            {SHORTCUT_TEMPLATES.map((opt) => (
+                              <option key={opt.kind} value={opt.kind}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDown
+                            className="w-3 h-3 text-[#5A626A] absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none"
+                            aria-hidden="true"
+                          />
+                        </div>
+
+                        <input
+                          type="text"
+                          maxLength={32}
+                          value={shortcut.label}
+                          onChange={(e) =>
+                            handleUpdateShortcut(shortcut.id, {
+                              label: sanitizeText(e.target.value, 32),
+                            })
+                          }
+                          placeholder="Shortcut label"
+                          aria-label="Shortcut label"
+                          className="flex-1 min-w-0 rounded-lg border border-[#DCE0E5] bg-white px-2.5 py-1.5 text-xs text-[#171A1D] focus:border-[#1E2D2A] focus:outline-none"
+                        />
+
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveShortcut(shortcut.id)}
+                          aria-label={`Remove ${shortcut.label || 'shortcut'}`}
+                          className="p-1.5 rounded-lg border border-[#DCE0E5] bg-white text-[#5A626A] hover:text-[#B91C1C] transition-colors cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+
+                      <input
+                        type="url"
+                        maxLength={160}
+                        value={shortcut.url}
+                        onChange={(e) =>
+                          handleUpdateShortcut(shortcut.id, {
+                            url: sanitizeText(e.target.value, 160),
+                          })
+                        }
+                        placeholder="https://..."
+                        aria-label="Shortcut URL"
+                        className="w-full rounded-lg border border-[#DCE0E5] bg-white px-2.5 py-1.5 font-mono text-[11px] text-[#171A1D] focus:border-[#1E2D2A] focus:outline-none"
+                      />
+
+                      {shortcut.url.trim() && !validUrl && (
+                        <p className="text-[10px] text-[#B91C1C]">
+                          Enter a valid http:// or https:// web address.
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="h-px bg-[#ECEFF2]" />
+
+          {/* NFC Writer Payload Copy */}
+          <div className="rounded-xl border border-[#E6E9ED] bg-[#FAFBFD] p-3.5 flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[#171A1D]">
+                NFC Tag Payload · {nfcPayloadInfo.actionLabel}
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyNfcPayload}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#DCE0E5] bg-white text-[11px] font-medium text-[#171A1D] hover:bg-[#F4F6F7] transition-colors cursor-pointer shrink-0"
+              >
+                {copiedPayload ? (
+                  <>
+                    <Check className="w-3 h-3 text-[#1E2D2A]" aria-hidden="true" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3 h-3" aria-hidden="true" />
+                    <span>Copy Payload</span>
+                  </>
+                )}
+              </button>
+            </div>
+            <pre className="max-h-24 overflow-auto rounded-lg border border-[#E6E9ED] bg-white p-2 font-mono text-[10px] text-[#4D555E] leading-relaxed whitespace-pre-wrap break-all">
+              {nfcPayloadInfo.payload}
+            </pre>
+          </div>
+        </motion.div>
+      )}
+
+      {/* TAB 4: EXPORT & PRINT */}
       {tab === 'export' && (
         <motion.div
           key="tab-export"
@@ -954,6 +1444,15 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Download Contact vCard (.vcf)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenCloudSave}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-[#1E2D2A] bg-[#F4F7F6] text-xs font-semibold text-[#1E2D2A] hover:bg-[#E7EFEC] transition-colors cursor-pointer"
+            >
+              <Cloud className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Save to Cloud Storage</span>
             </button>
 
             <button
