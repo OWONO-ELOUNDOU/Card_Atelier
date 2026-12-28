@@ -36,9 +36,14 @@ import {auth} from './firebase';
 import {
   clearUserLocalStorage,
   deleteCardFromFirestore,
+  deleteCardLogoFromFirestore,
   ensureUserProfile,
+  fetchUserCardLogos,
   fetchUserCards,
+  peekPendingBusinessName,
   refreshCurrentUser,
+  resolveUserDisplayName,
+  saveCardLogoToFirestore,
   saveCardToFirestore,
 } from './services/firebaseService';
 import type {
@@ -52,7 +57,10 @@ import type {
   UserProfileData,
   WorkspaceTab,
 } from './types/card';
-import {downloadSvgAsHighResPng} from './utils/pngExport';
+import {
+  downloadCardBackPng,
+  downloadCardFrontPng,
+} from './utils/pngExport';
 import {
   type AppRoute,
   isAuthRoute,
@@ -63,7 +71,7 @@ import {
   ROUTE_TO_TAB,
   TAB_TO_ROUTE,
 } from './utils/routing';
-import {sanitizeFilename} from './utils/sanitization';
+import {sanitizeFilename, sanitizeText} from './utils/sanitization';
 import {generateBackCardSvg, generateFrontCardSvg} from './utils/svgExport';
 import {buildVCardPayload, downloadTextFile} from './utils/vcard';
 
@@ -83,33 +91,172 @@ function serializeForCloudSync(card: CardDesignConfig): string {
   return JSON.stringify(cloudFields);
 }
 
-function getDefaultLibraryState(): PersistedLibrary {
+function isDefaultCardOwner(
+  userDisplayName: string,
+  userEmail: string,
+): boolean {
+  const normalizedDefaultName = DEFAULT_CARD_DATA.fullName.trim().toLowerCase();
+  const normalizedDefaultEmail = DEFAULT_CARD_DATA.email.trim().toLowerCase();
+  const normalizedUserName = userDisplayName.trim().toLowerCase();
+  const normalizedUserEmail = userEmail.trim().toLowerCase();
+  return (
+    normalizedUserName === normalizedDefaultName ||
+    normalizedUserEmail === 'owonohermann54@gmail.com' ||
+    normalizedUserEmail === normalizedDefaultEmail
+  );
+}
+
+function shouldPersonalizeCard(
+  card: CardDesignConfig,
+  userDisplayName: string,
+  userEmail: string,
+): boolean {
+  if (!userDisplayName.trim() && !userEmail.trim()) {
+    return false;
+  }
+  if (isDefaultCardOwner(userDisplayName, userEmail)) {
+    return false;
+  }
+  const normalizedCardName = card.data.fullName.trim().toLowerCase();
+  const normalizedDefaultName = DEFAULT_CARD_DATA.fullName.trim().toLowerCase();
+  const normalizedCardEmail = card.data.email.trim().toLowerCase();
+  const normalizedDefaultEmail = DEFAULT_CARD_DATA.email.trim().toLowerCase();
+  return (
+    card.id === STARTER_PRESETS[0].id ||
+    (normalizedCardName === normalizedDefaultName &&
+      normalizedCardEmail === normalizedDefaultEmail)
+  );
+}
+
+function buildPersonalizedCardData(
+  userDisplayName: string,
+  userEmail: string,
+  userBusinessName: string,
+): BusinessCardData {
+  const safeName = sanitizeText(userDisplayName.trim(), 60);
+  const safeEmail = sanitizeText(userEmail.trim(), 80);
+  const safeBusiness = sanitizeText(userBusinessName.trim(), 50);
+
+  if (isDefaultCardOwner(safeName, safeEmail)) {
+    return {
+      ...DEFAULT_CARD_DATA,
+      fullName: safeName || DEFAULT_CARD_DATA.fullName,
+      email: safeEmail || DEFAULT_CARD_DATA.email,
+      companyName: safeBusiness || DEFAULT_CARD_DATA.companyName,
+    };
+  }
+
+  return {
+    fullName: safeName,
+    primaryRole: '',
+    secondaryRole: '',
+    companyName: safeBusiness,
+    companyTagline: '',
+    phone: '',
+    email: safeEmail,
+    location: '',
+    website: '',
+  };
+}
+
+function personalizeCard(
+  baseCard: CardDesignConfig,
+  userDisplayName: string,
+  userEmail: string,
+  userBusinessName: string,
+  options?: {id?: string; ownerId?: string},
+): CardDesignConfig {
+  const data = buildPersonalizedCardData(
+    userDisplayName,
+    userEmail,
+    userBusinessName,
+  );
+  const safeTitle = sanitizeText(
+    data.companyName
+      ? `${data.fullName || 'Business Card'} · ${data.companyName}`
+      : data.fullName || 'Business Card',
+    100,
+  ).trim() || 'Business Card';
+
+  return {
+    ...baseCard,
+    id: options?.id ?? (baseCard.id === STARTER_PRESETS[0].id ? createCardId() : baseCard.id),
+    ownerId: options?.ownerId ?? baseCard.ownerId,
+    title: safeTitle,
+    sourceType: baseCard.sourceType ?? 'created',
+    updatedAt: new Date().toISOString(),
+    data,
+  };
+}
+
+function getDefaultLibraryState(
+  userDisplayName = '',
+  userEmail = '',
+  userBusinessName = '',
+  ownerId?: string,
+): PersistedLibrary {
+  if (userDisplayName.trim() || userEmail.trim()) {
+    const starter = personalizeCard(
+      STARTER_PRESETS[0],
+      userDisplayName,
+      userEmail,
+      userBusinessName,
+      {id: createCardId(), ownerId},
+    );
+    return {
+      cards: [starter],
+      activeCardId: starter.id,
+    };
+  }
   return {
     cards: [STARTER_PRESETS[0]],
     activeCardId: STARTER_PRESETS[0].id,
   };
 }
 
-function loadUserLibraryState(uid: string): PersistedLibrary {
+function loadUserLibraryState(
+  uid: string,
+  userDisplayName = '',
+  userEmail = '',
+  userBusinessName = '',
+): PersistedLibrary {
   try {
     const raw = window.localStorage.getItem(`${LIBRARY_STORAGE_PREFIX}${uid}`);
     if (!raw) {
-      return getDefaultLibraryState();
+      return getDefaultLibraryState(
+        userDisplayName,
+        userEmail,
+        userBusinessName,
+        uid,
+      );
     }
     const parsed = JSON.parse(raw) as Partial<PersistedLibrary>;
     if (Array.isArray(parsed.cards) && parsed.cards.length > 0) {
-      const validActive = parsed.cards.some((c) => c.id === parsed.activeCardId)
+      const normalizedCards = parsed.cards.map((card) =>
+        shouldPersonalizeCard(card, userDisplayName, userEmail)
+          ? personalizeCard(card, userDisplayName, userEmail, userBusinessName, {
+              id: card.id === STARTER_PRESETS[0].id ? createCardId() : card.id,
+              ownerId: card.ownerId ?? uid,
+            })
+          : card,
+      );
+      const validActive = normalizedCards.some((c) => c.id === parsed.activeCardId)
         ? (parsed.activeCardId as string)
-        : parsed.cards[0].id;
+        : normalizedCards[0].id;
       return {
-        cards: parsed.cards,
+        cards: normalizedCards,
         activeCardId: validActive,
       };
     }
   } catch {
     // Fallback cleanly on invalid localStorage state
   }
-  return getDefaultLibraryState();
+  return getDefaultLibraryState(
+    userDisplayName,
+    userEmail,
+    userBusinessName,
+    uid,
+  );
 }
 
 export default function App() {
@@ -155,6 +302,7 @@ export default function App() {
   const skipNextAutoSyncRef = useRef<boolean>(false);
   const isDeletingAccountRef = useRef<boolean>(false);
   const lastSyncedSnapshotRef = useRef<Map<string, string>>(new Map());
+  const lastSyncedLogoRef = useRef<Map<string, string>>(new Map());
 
   const handleBeforeAccountDelete = useCallback(() => {
     isDeletingAccountRef.current = true;
@@ -163,6 +311,7 @@ export default function App() {
       syncTimerRef.current = null;
     }
     lastSyncedSnapshotRef.current.clear();
+    lastSyncedLogoRef.current.clear();
     setCloudBannerError(null);
   }, []);
 
@@ -277,61 +426,175 @@ export default function App() {
 
   const syncCloudWorkspace = useCallback(async (user: User) => {
     if (!user.emailVerified || isDeletingAccountRef.current) return;
-    const cached = loadUserLibraryState(user.uid);
+    const fallbackName = resolveUserDisplayName(user);
+    const fallbackBusiness = peekPendingBusinessName(user.uid, user.email);
+    const cached = loadUserLibraryState(
+      user.uid,
+      fallbackName,
+      user.email ?? '',
+      fallbackBusiness,
+    );
     setIsSyncingCloud(true);
     setCloudBannerError(null);
     try {
-      const [profile, cloudCards] = await Promise.all([
+      const [profile, cloudCards, cloudLogos] = await Promise.all([
         ensureUserProfile(user),
         fetchUserCards(user.uid),
+        fetchUserCardLogos(user.uid).catch(() => new Map<string, string>()),
       ]);
-      setUserProfile(profile);
+      const resolvedName = resolveUserDisplayName(user, profile);
+      const resolvedEmail = profile.email || user.email || '';
+      const resolvedBusiness = profile.businessName || fallbackBusiness;
+      setUserProfile({
+        ...profile,
+        displayName: resolvedName || profile.displayName,
+        businessName: resolvedBusiness,
+        email: resolvedEmail,
+      });
+
+      const cachedLogoMap = new Map<string, string>();
+      cached.cards.forEach((cachedCard) => {
+        if (cachedCard.customLogoDataUrl) {
+          cachedLogoMap.set(cachedCard.id, cachedCard.customLogoDataUrl);
+        }
+      });
+
+      const isMeaningfulLocalCard = (card: CardDesignConfig): boolean => {
+        if (card.id === STARTER_PRESETS[0].id) return false;
+        const hasEdits = Boolean(
+          card.data.primaryRole.trim() ||
+            card.data.secondaryRole.trim() ||
+            card.data.companyTagline.trim() ||
+            card.data.phone.trim() ||
+            card.data.location.trim() ||
+            card.data.website.trim() ||
+            card.customLogoDataUrl ||
+            card.useCustomPalette ||
+            card.sourceType === 'redesigned' ||
+            (card.linkShortcuts && card.linkShortcuts.length > 0),
+        );
+        return hasEdits || Boolean(card.ownerId && card.ownerId === user.uid);
+      };
 
       if (cloudCards.length > 0) {
-        const cachedLogoMap = new Map<string, string>();
-        cached.cards.forEach((cachedCard) => {
-          if (cachedCard.customLogoDataUrl) {
-            cachedLogoMap.set(cachedCard.id, cachedCard.customLogoDataUrl);
-          }
-        });
-        const mergedCards = cloudCards.map((cloudCard) => {
+        const cardsToPersist: CardDesignConfig[] = [];
+        const logosToPersist: Array<{cardId: string; dataUrl: string}> = [];
+        const cloudIdSet = new Set(cloudCards.map((c) => c.id));
+
+        const mergedCloudCards = cloudCards.map((cloudCard) => {
+          const cloudLogo = cloudLogos.get(cloudCard.id);
           const localLogo = cachedLogoMap.get(cloudCard.id);
-          return localLogo
-            ? {...cloudCard, customLogoDataUrl: localLogo}
+          const effectiveLogo = cloudLogo ?? localLogo;
+          if (!cloudLogo && localLogo && localLogo.length <= 90_000) {
+            logosToPersist.push({cardId: cloudCard.id, dataUrl: localLogo});
+          }
+          const withLogo = effectiveLogo
+            ? {...cloudCard, customLogoDataUrl: effectiveLogo}
             : cloudCard;
+          if (shouldPersonalizeCard(withLogo, resolvedName, resolvedEmail)) {
+            const personalized = personalizeCard(
+              withLogo,
+              resolvedName,
+              resolvedEmail,
+              resolvedBusiness,
+              {id: withLogo.id, ownerId: user.uid},
+            );
+            cardsToPersist.push(personalized);
+            return personalized;
+          }
+          return withLogo;
         });
 
+        // Merge any locally created cards that have not yet been uploaded
+        const localOnlyCards = cached.cards
+          .filter((c) => !cloudIdSet.has(c.id) && isMeaningfulLocalCard(c))
+          .map((c) => {
+            const owned = {...c, ownerId: user.uid};
+            cardsToPersist.push(owned);
+            if (owned.customLogoDataUrl && owned.customLogoDataUrl.length <= 90_000) {
+              logosToPersist.push({cardId: owned.id, dataUrl: owned.customLogoDataUrl});
+            }
+            return owned;
+          });
+
+        const mergedCards = [...localOnlyCards, ...mergedCloudCards];
+
         lastSyncedSnapshotRef.current.clear();
+        lastSyncedLogoRef.current.clear();
         mergedCards.forEach((c) => {
           lastSyncedSnapshotRef.current.set(c.id, serializeForCloudSync(c));
+          lastSyncedLogoRef.current.set(c.id, c.customLogoDataUrl ?? '');
         });
         skipNextAutoSyncRef.current = true;
         setCards(mergedCards);
         setActiveCardId(mergedCards[0].id);
+
+        if (cardsToPersist.length > 0) {
+          await Promise.all(
+            cardsToPersist.map((card) => saveCardToFirestore(user.uid, card)),
+          );
+        }
+        if (logosToPersist.length > 0) {
+          await Promise.allSettled(
+            logosToPersist.map(({cardId, dataUrl}) =>
+              saveCardLogoToFirestore(user.uid, cardId, dataUrl),
+            ),
+          );
+        }
       } else {
-        const initialCard: CardDesignConfig = {
-          ...STARTER_PRESETS[0],
-          id: createCardId(),
-          ownerId: user.uid,
-          sourceType: 'created',
-          updatedAt: new Date().toISOString(),
-        };
-        await saveCardToFirestore(user.uid, initialCard);
-        lastSyncedSnapshotRef.current.set(
-          initialCard.id,
-          serializeForCloudSync(initialCard),
+        const localEdits = cached.cards.filter(isMeaningfulLocalCard);
+        const initialCards =
+          localEdits.length > 0
+            ? localEdits.map((c) => ({...c, ownerId: user.uid}))
+            : [
+                personalizeCard(
+                  STARTER_PRESETS[0],
+                  resolvedName,
+                  resolvedEmail,
+                  resolvedBusiness,
+                  {id: createCardId(), ownerId: user.uid},
+                ),
+              ];
+
+        await Promise.all(
+          initialCards.map((card) => saveCardToFirestore(user.uid, card)),
         );
+        const logoUploads = initialCards
+          .filter(
+            (card) =>
+              card.customLogoDataUrl && card.customLogoDataUrl.length <= 90_000,
+          )
+          .map((card) =>
+            saveCardLogoToFirestore(
+              user.uid,
+              card.id,
+              card.customLogoDataUrl as string,
+            ),
+          );
+        if (logoUploads.length > 0) {
+          await Promise.allSettled(logoUploads);
+        }
+
+        lastSyncedSnapshotRef.current.clear();
+        lastSyncedLogoRef.current.clear();
+        initialCards.forEach((card) => {
+          lastSyncedSnapshotRef.current.set(
+            card.id,
+            serializeForCloudSync(card),
+          );
+          lastSyncedLogoRef.current.set(card.id, card.customLogoDataUrl ?? '');
+        });
         skipNextAutoSyncRef.current = true;
-        setCards([initialCard]);
-        setActiveCardId(initialCard.id);
+        setCards(initialCards);
+        setActiveCardId(initialCards[0].id);
       }
       setCloudBannerError(null);
     } catch {
       setUserProfile((prev) =>
         prev ?? {
           uid: user.uid,
-          displayName: user.displayName ?? 'User',
-          businessName: '',
+          displayName: fallbackName || 'User',
+          businessName: fallbackBusiness,
           email: user.email ?? '',
         },
       );
@@ -360,6 +623,7 @@ export default function App() {
         }
         isDeletingAccountRef.current = false;
         lastSyncedSnapshotRef.current.clear();
+        lastSyncedLogoRef.current.clear();
         clearUserLocalStorage();
         const defaults = getDefaultLibraryState();
         skipNextAutoSyncRef.current = true;
@@ -373,7 +637,14 @@ export default function App() {
       }
 
       isDeletingAccountRef.current = false;
-      const cached = loadUserLibraryState(user.uid);
+      const resolvedName = resolveUserDisplayName(user);
+      const resolvedBusiness = peekPendingBusinessName(user.uid, user.email);
+      const cached = loadUserLibraryState(
+        user.uid,
+        resolvedName,
+        user.email ?? '',
+        resolvedBusiness,
+      );
       skipNextAutoSyncRef.current = true;
       setCards(cached.cards);
       setActiveCardId(cached.activeCardId);
@@ -381,8 +652,8 @@ export default function App() {
       if (!user.emailVerified) {
         setUserProfile({
           uid: user.uid,
-          displayName: user.displayName ?? 'User',
-          businessName: '',
+          displayName: resolvedName || 'User',
+          businessName: resolvedBusiness,
           email: user.email ?? '',
         });
         return;
@@ -414,12 +685,41 @@ export default function App() {
         const refreshed = await refreshCurrentUser();
         if (refreshed?.emailVerified) {
           await handleVerificationRefreshed(refreshed);
-        } else if (refreshed?.displayName) {
-          setUserProfile((prev) =>
-            prev
-              ? {...prev, displayName: refreshed.displayName ?? prev.displayName}
-              : prev,
+        } else if (refreshed) {
+          const nextName = resolveUserDisplayName(refreshed);
+          const nextBusiness = peekPendingBusinessName(
+            refreshed.uid,
+            refreshed.email,
           );
+          if (nextName) {
+            setUserProfile((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    displayName: nextName,
+                    businessName: prev.businessName || nextBusiness,
+                  }
+                : {
+                    uid: refreshed.uid,
+                    displayName: nextName,
+                    businessName: nextBusiness,
+                    email: refreshed.email ?? '',
+                  },
+            );
+            setCards((prevCards) =>
+              prevCards.map((card) =>
+                shouldPersonalizeCard(card, nextName, refreshed.email ?? '')
+                  ? personalizeCard(
+                      card,
+                      nextName,
+                      refreshed.email ?? '',
+                      nextBusiness,
+                      {id: card.id, ownerId: refreshed.uid},
+                    )
+                  : card,
+              ),
+            );
+          }
         }
       } catch {
         // Ignore transient network errors during background focus check
@@ -518,6 +818,64 @@ export default function App() {
     };
   }, [activeConfig, authReady, currentUser, isEmailVerified]);
 
+  // Sync custom logos only when the active card's logo image actually changes
+  useEffect(() => {
+    if (
+      !authReady ||
+      !currentUser ||
+      !isEmailVerified ||
+      isDeletingAccountRef.current
+    ) {
+      return;
+    }
+
+    const cardId = activeConfig.id;
+    const nextLogo = activeConfig.customLogoDataUrl ?? '';
+    const prevSynced = lastSyncedLogoRef.current.get(cardId);
+
+    // Avoid redundant writes when nothing changed or before initial sync records state
+    if (prevSynced === undefined && !nextLogo) {
+      return;
+    }
+    if (prevSynced === nextLogo) {
+      return;
+    }
+
+    const uid = currentUser.uid;
+    let cancelled = false;
+
+    const syncLogo = async () => {
+      try {
+        if (nextLogo) {
+          if (nextLogo.length > 90_000) return;
+          await saveCardLogoToFirestore(uid, cardId, nextLogo);
+        } else {
+          await deleteCardLogoFromFirestore(cardId);
+        }
+        if (!cancelled) {
+          lastSyncedLogoRef.current.set(cardId, nextLogo);
+        }
+      } catch {
+        if (!cancelled && !isDeletingAccountRef.current) {
+          setCloudBannerError(
+            'Custom logo could not sync to cloud storage. Local copy is preserved.',
+          );
+        }
+      }
+    };
+
+    void syncLogo();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeConfig.id,
+    activeConfig.customLogoDataUrl,
+    authReady,
+    currentUser,
+    isEmailVerified,
+  ]);
+
   const updateActiveCard = useCallback(
     (updater: (prev: CardDesignConfig) => CardDesignConfig) => {
       setCards((prevCards) =>
@@ -537,6 +895,16 @@ export default function App() {
     try {
       await saveCardToFirestore(currentUser.uid, card);
       lastSyncedSnapshotRef.current.set(card.id, serializeForCloudSync(card));
+      if (card.customLogoDataUrl && card.customLogoDataUrl.length <= 90_000) {
+        await saveCardLogoToFirestore(
+          currentUser.uid,
+          card.id,
+          card.customLogoDataUrl,
+        );
+        lastSyncedLogoRef.current.set(card.id, card.customLogoDataUrl);
+      } else {
+        lastSyncedLogoRef.current.set(card.id, '');
+      }
     } catch {
       setCloudBannerError('Could not save card to cloud.');
     } finally {
@@ -575,14 +943,10 @@ export default function App() {
   const handleExportFrontPng = async () => {
     setIsExportingPng(true);
     try {
-      const svg = generateFrontCardSvg(
+      const slug = sanitizeFilename(activeConfig.data.fullName);
+      await downloadCardFrontPng(
         activeConfig,
         activePalette,
-        activeDimension,
-      );
-      const slug = sanitizeFilename(activeConfig.data.fullName);
-      await downloadSvgAsHighResPng(
-        svg,
         activeDimension,
         `${slug}-front-300dpi.png`,
       );
@@ -594,14 +958,10 @@ export default function App() {
   const handleExportBackPng = async () => {
     setIsExportingPng(true);
     try {
-      const svg = generateBackCardSvg(
+      const slug = sanitizeFilename(activeConfig.data.fullName);
+      await downloadCardBackPng(
         activeConfig,
         activePalette,
-        activeDimension,
-      );
-      const slug = sanitizeFilename(activeConfig.data.fullName);
-      await downloadSvgAsHighResPng(
-        svg,
         activeDimension,
         `${slug}-back-300dpi.png`,
       );
@@ -625,25 +985,18 @@ export default function App() {
 
   const handleCreateBlankCard = () => {
     const newId = createCardId();
-    const blank: CardDesignConfig = {
-      ...STARTER_PRESETS[0],
-      id: newId,
-      ownerId: currentUser?.uid,
-      sourceType: 'created',
-      title: 'New Business Card',
-      updatedAt: new Date().toISOString(),
-      data: {
-        fullName: userProfile?.displayName || 'Alex Rivera',
-        primaryRole: 'Product Designer',
-        secondaryRole: 'Brand Strategy',
-        companyName: userProfile?.businessName || 'Meridian Studio',
-        companyTagline: 'Design & Engineering',
-        phone: '+1 555 234 5678',
-        email: userProfile?.email || 'alex@meridian.studio',
-        location: 'Montreal, Canada',
-        website: 'www.meridian.studio',
-      },
-    };
+    const resolvedName = resolveUserDisplayName(currentUser, userProfile);
+    const resolvedEmail = userProfile?.email || currentUser?.email || '';
+    const resolvedBusiness =
+      userProfile?.businessName ||
+      peekPendingBusinessName(currentUser?.uid, currentUser?.email);
+    const blank = personalizeCard(
+      STARTER_PRESETS[0],
+      resolvedName,
+      resolvedEmail,
+      resolvedBusiness,
+      {id: newId, ownerId: currentUser?.uid},
+    );
     setCards((prev) => [blank, ...prev]);
     setActiveCardId(newId);
     setWorkspaceTab('studio');
@@ -673,6 +1026,7 @@ export default function App() {
     if (cards.length <= 1) return;
     const remaining = cards.filter((c) => c.id !== id);
     lastSyncedSnapshotRef.current.delete(id);
+    lastSyncedLogoRef.current.delete(id);
     setCards(remaining);
     if (activeCardId === id) {
       setActiveCardId(remaining[0].id);
@@ -725,19 +1079,26 @@ export default function App() {
   };
 
   const handleResetCurrent = () => {
-    updateActiveCard((prev) => ({
-      ...STARTER_PRESETS[0],
-      id: prev.id,
-      ownerId: prev.ownerId,
-      updatedAt: new Date().toISOString(),
-      data: DEFAULT_CARD_DATA,
-    }));
+    const resolvedName = resolveUserDisplayName(currentUser, userProfile);
+    const resolvedEmail = userProfile?.email || currentUser?.email || '';
+    const resolvedBusiness =
+      userProfile?.businessName ||
+      peekPendingBusinessName(currentUser?.uid, currentUser?.email);
+    updateActiveCard((prev) =>
+      personalizeCard(
+        STARTER_PRESETS[0],
+        resolvedName,
+        resolvedEmail,
+        resolvedBusiness,
+        {id: prev.id, ownerId: prev.ownerId},
+      ),
+    );
   };
 
   const authMode = currentRoute === '/signup' ? 'signup' : 'signin';
   const multiUpCount = activeDimension.id === 'square-modern' ? 6 : 8;
-  const accountButtonLabel =
-    userProfile?.displayName || currentUser?.displayName || 'Account';
+  const resolvedAccountName = resolveUserDisplayName(currentUser, userProfile);
+  const accountButtonLabel = resolvedAccountName || 'Account';
 
   return (
     <ProtectedRoute
@@ -924,7 +1285,7 @@ export default function App() {
                 <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
                   <div>
                     <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#171A1D] [text-wrap:balance]">
-                      {activeConfig.data.fullName || 'Business Card Studio'}
+                      {activeConfig.data.fullName || resolvedAccountName || 'Business Card Studio'}
                     </h1>
                     <p className="mt-1 text-sm text-[#5A626A]">
                       Create, customize, and export print-ready business cards with live vCard QR codes.
@@ -1119,7 +1480,22 @@ export default function App() {
           user={currentUser}
           profile={userProfile}
           savedCardsCount={cards.length}
-          onProfileUpdated={setUserProfile}
+          onProfileUpdated={(nextProfile) => {
+            setUserProfile(nextProfile);
+            setCards((prevCards) =>
+              prevCards.map((card) =>
+                shouldPersonalizeCard(card, nextProfile.displayName, nextProfile.email)
+                  ? personalizeCard(
+                      card,
+                      nextProfile.displayName,
+                      nextProfile.email,
+                      nextProfile.businessName,
+                      {id: card.id, ownerId: card.ownerId ?? currentUser.uid},
+                    )
+                  : card,
+              ),
+            );
+          }}
           onVerificationRefreshed={handleVerificationRefreshed}
           onBeforeAccountDelete={handleBeforeAccountDelete}
         />

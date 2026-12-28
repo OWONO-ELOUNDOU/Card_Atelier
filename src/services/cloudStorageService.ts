@@ -11,7 +11,11 @@ import type {
   CardDimensionSpec,
   ColorPalette,
 } from '../types/card';
-import {blobToBase64, renderSvgToHighResPngBlob} from '../utils/pngExport';
+import {
+  blobToBase64,
+  renderCardBackToPngBlob,
+  renderCardFrontToPngBlob,
+} from '../utils/pngExport';
 import {sanitizeFilename} from '../utils/sanitization';
 import {generateBackCardSvg, generateFrontCardSvg} from '../utils/svgExport';
 import {buildVCardPayload} from '../utils/vcard';
@@ -95,12 +99,17 @@ export async function connectGoogleDrive(): Promise<boolean> {
     }
     if (code === 'auth/credential-already-in-use') {
       throw new Error(
-        'This Google account is already linked to another user. Sign in with Google directly to use its Drive.',
+        'That Google account already has its own Card Atelier sign-in. Sign out of your email/password session, sign back in with Google, and connect Drive there—or pick a different Google account.',
       );
     }
     if (code === 'auth/popup-blocked') {
       throw new Error(
         'Popup was blocked by the browser. Allow popups for this site and try again.',
+      );
+    }
+    if (code === 'auth/unauthorized-domain') {
+      throw new Error(
+        'This domain is not authorized for Google OAuth popups yet. Use Save / Share Bundle or contact the app administrator.',
       );
     }
     throw error instanceof Error
@@ -355,11 +364,9 @@ export async function buildCloudExportFiles(
   }
 
   if (bundle === 'complete' || bundle === 'print-png') {
-    const frontSvg = generateFrontCardSvg(config, palette, dimension);
-    const backSvg = generateBackCardSvg(config, palette, dimension);
     const [frontPngBlob, backPngBlob] = await Promise.all([
-      renderSvgToHighResPngBlob(frontSvg, dimension, 300),
-      renderSvgToHighResPngBlob(backSvg, dimension, 300),
+      renderCardFrontToPngBlob(config, palette, dimension, 300),
+      renderCardBackToPngBlob(config, palette, dimension, 300),
     ]);
     const [frontBase64, backBase64] = await Promise.all([
       blobToBase64(frontPngBlob),

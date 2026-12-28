@@ -168,9 +168,34 @@ export function buildCustomPalette(
   };
 }
 
+export const MAX_LOGO_DATA_URL_LENGTH = 85_000;
+
+function renderScaledLogo(
+  img: HTMLImageElement,
+  maxDim: number,
+  mimeType: 'image/webp' | 'image/png',
+  quality?: number,
+): string {
+  const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+  const targetW = Math.max(1, Math.round(img.naturalWidth * scale));
+  const targetH = Math.max(1, Math.round(img.naturalHeight * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = targetW;
+  canvas.height = targetH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Canvas context unavailable.');
+  }
+  ctx.drawImage(img, 0, 0, targetW, targetH);
+  return quality !== undefined
+    ? canvas.toDataURL(mimeType, quality)
+    : canvas.toDataURL(mimeType);
+}
+
 /**
- * Validates magic bytes, resizes oversized logos to at most 512px,
- * and exports an adapted WebP (or PNG fallback) data URL for fast rendering.
+ * Validates magic bytes, resizes logos to at most 320px, and exports an adapted
+ * WebP (or PNG fallback) data URL capped for fast rendering and cross-device sync.
  */
 export async function optimizeLogoImageFile(file: File): Promise<string> {
   const validHeader = await verifyImageMagicBytes(file);
@@ -191,30 +216,45 @@ export async function optimizeLogoImageFile(file: File): Promise<string> {
         reject(new Error('Logo image has invalid dimensions.'));
         return;
       }
-      const maxDim = 512;
-      const scale = Math.min(
-        1,
-        maxDim / Math.max(img.naturalWidth, img.naturalHeight),
-      );
-      const targetW = Math.max(1, Math.round(img.naturalWidth * scale));
-      const targetH = Math.max(1, Math.round(img.naturalHeight * scale));
 
-      const canvas = document.createElement('canvas');
-      canvas.width = targetW;
-      canvas.height = targetH;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        reject(new Error('Canvas context unavailable.'));
-        return;
-      }
-      ctx.drawImage(img, 0, 0, targetW, targetH);
+      try {
+        const attempts: Array<{maxDim: number; quality: number}> = [
+          {maxDim: 320, quality: 0.85},
+          {maxDim: 320, quality: 0.72},
+          {maxDim: 320, quality: 0.58},
+          {maxDim: 256, quality: 0.72},
+          {maxDim: 224, quality: 0.6},
+          {maxDim: 160, quality: 0.6},
+        ];
 
-      const webpUrl = canvas.toDataURL('image/webp', 0.9);
-      if (webpUrl.startsWith('data:image/webp;base64,')) {
-        resolve(webpUrl);
-        return;
+        for (const attempt of attempts) {
+          const webpUrl = renderScaledLogo(img, attempt.maxDim, 'image/webp', attempt.quality);
+          if (
+            webpUrl.startsWith('data:image/webp;base64,') &&
+            webpUrl.length <= MAX_LOGO_DATA_URL_LENGTH
+          ) {
+            resolve(webpUrl);
+            return;
+          }
+        }
+
+        // Fallback for browsers without WebP canvas encoding support
+        for (const maxDim of [256, 192, 144, 112]) {
+          const pngUrl = renderScaledLogo(img, maxDim, 'image/png');
+          if (pngUrl.length <= MAX_LOGO_DATA_URL_LENGTH) {
+            resolve(pngUrl);
+            return;
+          }
+        }
+
+        reject(
+          new Error(
+            'This logo is too detailed to sync safely. Please upload a simpler PNG or WebP mark.',
+          ),
+        );
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error('Failed to optimize logo image.'));
       }
-      resolve(canvas.toDataURL('image/png'));
     };
     img.src = objectUrl;
   });

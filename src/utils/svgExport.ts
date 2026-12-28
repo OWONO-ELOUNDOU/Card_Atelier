@@ -54,6 +54,33 @@ function renderSvgLogoBlock(
 }
 
 /**
+ * Truncates plain text cleanly with an ellipsis before XML escaping so entities are never split.
+ */
+export function truncateText(value: string, maxChars: number): string {
+  const normalized = value.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= maxChars) return normalized;
+  return `${normalized.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`;
+}
+
+/**
+ * Estimates a safe SVG font size that keeps a string within its horizontal budget.
+ */
+export function fitFontSize(
+  text: string,
+  baseSize: number,
+  maxWidth: number,
+  avgCharWidthRatio = 0.56,
+  minScale = 0.7,
+): number {
+  const length = text.trim().length;
+  if (length === 0) return baseSize;
+  const estimatedWidth = length * baseSize * avgCharWidthRatio;
+  if (estimatedWidth <= maxWidth) return baseSize;
+  const scale = Math.max(minScale, maxWidth / estimatedWidth);
+  return Math.round(baseSize * scale * 10) / 10;
+}
+
+/**
  * Generates a print-ready standalone SVG file for the front of the business card
  * using the selected physical millimeter dimensions, layout, font pairing, and logo.
  */
@@ -64,6 +91,7 @@ export function generateFrontCardSvg(
 ): string {
   const W = Math.round(dimension.widthMm * 10);
   const H = Math.round(dimension.heightMm * 10);
+  const isSquare = dimension.id === 'square-modern';
 
   const fontPair =
     FONT_PAIRINGS.find((f) => f.id === config.fontPairingId) ?? FONT_PAIRINGS[0];
@@ -71,15 +99,15 @@ export function generateFrontCardSvg(
   const bodyFont = escapeXml(fontPair.bodyFamily);
 
   const {data} = config;
-  const fullName = escapeXml(data.fullName || 'Full Name');
-  const primaryRole = escapeXml(data.primaryRole);
-  const secondaryRole = escapeXml(data.secondaryRole);
-  const companyName = escapeXml(data.companyName || 'Company');
-  const companyTagline = escapeXml(data.companyTagline);
-  const phone = escapeXml(data.phone);
-  const email = escapeXml(data.email);
-  const location = escapeXml(data.location);
-  const website = escapeXml(data.website);
+  const rawFullName = (data.fullName || 'Full Name').trim();
+  const rawPrimaryRole = data.primaryRole.trim();
+  const rawSecondaryRole = data.secondaryRole.trim();
+  const rawCompanyName = (data.companyName || 'Company').trim();
+  const rawTagline = data.companyTagline.trim();
+  const rawPhone = data.phone.trim();
+  const rawEmail = data.email.trim();
+  const rawLocation = data.location.trim();
+  const rawWebsite = data.website.trim();
 
   const safePrimary = sanitizeHexColor(palette.primary, '#1E2D2A');
   const safeSecondary = sanitizeHexColor(palette.secondary, '#5D7D74');
@@ -100,77 +128,141 @@ export function generateFrontCardSvg(
 
   const padX = Math.round(W * 0.075);
   const padY = Math.round(H * 0.11);
+  const innerW = W - padX * 2;
+  const nameCap = isSquare ? 26 : 36;
+  const companyCap = isSquare ? 24 : 30;
+  const roleCap = isSquare ? 28 : 40;
+  const contactCap = isSquare ? 26 : 34;
 
   let bodyMarkup = '';
 
   if (config.layoutId === 'centered-editorial') {
     const cx = Math.round(W / 2);
+    const companyText = truncateText(rawCompanyName, companyCap);
+    const nameText = truncateText(rawFullName, nameCap);
+    const roleCombined = truncateText(
+      rawSecondaryRole && rawPrimaryRole
+        ? `${rawPrimaryRole} · ${rawSecondaryRole}`
+        : rawPrimaryRole || rawSecondaryRole,
+      isSquare ? 36 : 54,
+    );
+    const contactLine1 = truncateText(
+      [rawPhone, rawEmail].filter(Boolean).join('   ·   '),
+      isSquare ? 38 : 60,
+    );
+    const contactLine2 = truncateText(
+      [rawLocation, rawWebsite].filter(Boolean).join('   ·   '),
+      isSquare ? 38 : 60,
+    );
+
+    const companySize = fitFontSize(companyText, isSquare ? 20 : 22, innerW);
+    const nameSize = fitFontSize(nameText, isSquare ? 30 : 34, innerW);
+    const roleSize = fitFontSize(roleCombined, isSquare ? 15 : 18, innerW);
+    const line1Size = fitFontSize(contactLine1, isSquare ? 13 : 16, innerW, 0.52);
+    const line2Size = fitFontSize(contactLine2, isSquare ? 12.5 : 15, innerW, 0.52);
+
     bodyMarkup = `
       ${renderSvgLogoBlock(config, cx - 18, padY, 36, safePrimary, safeSecondary)}
-      <text x="${cx}" y="${padY + 58}" text-anchor="middle" fill="${safePrimary}" font-family="${displayFont}" font-size="22" font-weight="600">${companyName}</text>
-      <text x="${cx}" y="${Math.round(H * 0.50)}" text-anchor="middle" fill="${safePrimary}" font-family="${displayFont}" font-size="34" font-weight="600" letter-spacing="-0.6">${fullName}</text>
-      <text x="${cx}" y="${Math.round(H * 0.58)}" text-anchor="middle" fill="${safeSecondary}" font-family="${bodyFont}" font-size="18" font-weight="500">${primaryRole}${secondaryRole ? ` · ${secondaryRole}` : ''}</text>
+      <text x="${cx}" y="${padY + 58}" text-anchor="middle" fill="${safePrimary}" font-family="${displayFont}" font-size="${companySize}" font-weight="600">${escapeXml(companyText)}</text>
+      <text x="${cx}" y="${Math.round(H * 0.50)}" text-anchor="middle" fill="${safePrimary}" font-family="${displayFont}" font-size="${nameSize}" font-weight="600" letter-spacing="-0.6">${escapeXml(nameText)}</text>
+      <text x="${cx}" y="${Math.round(H * 0.58)}" text-anchor="middle" fill="${safeSecondary}" font-family="${bodyFont}" font-size="${roleSize}" font-weight="500">${escapeXml(roleCombined)}</text>
       <line x1="${padX}" y1="${Math.round(H * 0.71)}" x2="${W - padX}" y2="${Math.round(H * 0.71)}" stroke="${safeBorder}" stroke-width="1.4"/>
-      <text x="${cx}" y="${Math.round(H * 0.81)}" text-anchor="middle" fill="${safePrimary}" font-family="${bodyFont}" font-size="16">${phone}   ·   ${email}</text>
-      <text x="${cx}" y="${Math.round(H * 0.89)}" text-anchor="middle" fill="${safeMuted}" font-family="${bodyFont}" font-size="15">${location}   ·   ${website}</text>
+      <text x="${cx}" y="${Math.round(H * 0.81)}" text-anchor="middle" fill="${safePrimary}" font-family="${bodyFont}" font-size="${line1Size}">${escapeXml(contactLine1)}</text>
+      <text x="${cx}" y="${Math.round(H * 0.89)}" text-anchor="middle" fill="${safeMuted}" font-family="${bodyFont}" font-size="${line2Size}">${escapeXml(contactLine2)}</text>
     `;
   } else if (config.layoutId === 'executive-column') {
     const splitX = Math.round(W * 0.48);
+    const leftMaxW = splitX - padX - 20;
+    const rightMaxW = W - padX - (splitX + 24);
+    const companyText = truncateText(rawCompanyName, isSquare ? 16 : 22);
+    const nameText = truncateText(rawFullName, isSquare ? 20 : 28);
+    const primaryRoleText = truncateText(rawPrimaryRole, isSquare ? 22 : 30);
+    const secondaryRoleText = truncateText(rawSecondaryRole, isSquare ? 22 : 30);
+    const phoneText = truncateText(rawPhone, isSquare ? 20 : 28);
+    const emailText = truncateText(rawEmail, isSquare ? 22 : 30);
+    const locationText = truncateText(rawLocation, isSquare ? 22 : 28);
+    const websiteText = truncateText(rawWebsite, isSquare ? 22 : 30);
+
     bodyMarkup = `
       ${renderSvgLogoBlock(config, padX, padY, 34, safePrimary, safeSecondary)}
-      <text x="${padX + 46}" y="${padY + 23}" fill="${safePrimary}" font-family="${displayFont}" font-size="20" font-weight="600">${companyName}</text>
-      <text x="${padX}" y="${Math.round(H * 0.64)}" fill="${safePrimary}" font-family="${displayFont}" font-size="32" font-weight="600" letter-spacing="-0.6">${fullName}</text>
-      <text x="${padX}" y="${Math.round(H * 0.73)}" fill="${safeSecondary}" font-family="${bodyFont}" font-size="18" font-weight="500">${primaryRole}</text>
-      <text x="${padX}" y="${Math.round(H * 0.81)}" fill="${safeMuted}" font-family="${bodyFont}" font-size="16">${secondaryRole}</text>
+      <text x="${padX + 46}" y="${padY + 23}" fill="${safePrimary}" font-family="${displayFont}" font-size="${fitFontSize(companyText, 20, leftMaxW - 46)}" font-weight="600">${escapeXml(companyText)}</text>
+      <text x="${padX}" y="${Math.round(H * 0.64)}" fill="${safePrimary}" font-family="${displayFont}" font-size="${fitFontSize(nameText, isSquare ? 26 : 32, leftMaxW)}" font-weight="600" letter-spacing="-0.6">${escapeXml(nameText)}</text>
+      <text x="${padX}" y="${Math.round(H * 0.73)}" fill="${safeSecondary}" font-family="${bodyFont}" font-size="${fitFontSize(primaryRoleText, isSquare ? 15 : 18, leftMaxW)}" font-weight="500">${escapeXml(primaryRoleText)}</text>
+      <text x="${padX}" y="${Math.round(H * 0.81)}" fill="${safeMuted}" font-family="${bodyFont}" font-size="${fitFontSize(secondaryRoleText, isSquare ? 14 : 16, leftMaxW)}">${escapeXml(secondaryRoleText)}</text>
       <line x1="${splitX}" y1="${padY}" x2="${splitX}" y2="${H - padY}" stroke="${safeBorder}" stroke-width="1.4"/>
-      <text x="${splitX + 28}" y="${Math.round(H * 0.34)}" fill="${safePrimary}" font-family="JetBrains Mono, monospace" font-size="16">${phone}</text>
-      <text x="${splitX + 28}" y="${Math.round(H * 0.49)}" fill="${safePrimary}" font-family="${bodyFont}" font-size="16">${email}</text>
-      <text x="${splitX + 28}" y="${Math.round(H * 0.64)}" fill="${safeMuted}" font-family="${bodyFont}" font-size="16">${location}</text>
-      <text x="${splitX + 28}" y="${Math.round(H * 0.79)}" fill="${safeMuted}" font-family="${bodyFont}" font-size="16">${website}</text>
+      <text x="${splitX + 24}" y="${Math.round(H * 0.34)}" fill="${safePrimary}" font-family="JetBrains Mono, monospace" font-size="${fitFontSize(phoneText, isSquare ? 12.5 : 15, rightMaxW, 0.6)}">${escapeXml(phoneText)}</text>
+      <text x="${splitX + 24}" y="${Math.round(H * 0.49)}" fill="${safePrimary}" font-family="${bodyFont}" font-size="${fitFontSize(emailText, isSquare ? 13 : 16, rightMaxW, 0.52)}">${escapeXml(emailText)}</text>
+      <text x="${splitX + 24}" y="${Math.round(H * 0.64)}" fill="${safeMuted}" font-family="${bodyFont}" font-size="${fitFontSize(locationText, isSquare ? 13 : 16, rightMaxW, 0.52)}">${escapeXml(locationText)}</text>
+      <text x="${splitX + 24}" y="${Math.round(H * 0.79)}" fill="${safeMuted}" font-family="${bodyFont}" font-size="${fitFontSize(websiteText, isSquare ? 13 : 16, rightMaxW, 0.52)}">${escapeXml(websiteText)}</text>
     `;
   } else if (config.layoutId === 'architectural') {
+    const leftMaxW = Math.round(innerW * 0.52);
+    const rightMaxW = Math.round(innerW * 0.45);
+    const companyText = truncateText(rawCompanyName, companyCap);
+    const taglineText = truncateText(rawTagline, isSquare ? 32 : 48);
+    const nameText = truncateText(rawFullName, isSquare ? 22 : 30);
+    const primaryRoleText = truncateText(rawPrimaryRole, isSquare ? 24 : 34);
+    const secondaryRoleText = truncateText(rawSecondaryRole, isSquare ? 24 : 34);
+    const phoneText = truncateText(rawPhone, isSquare ? 20 : 28);
+    const emailText = truncateText(rawEmail, isSquare ? 22 : 30);
+    const locationText = truncateText(rawLocation, isSquare ? 22 : 28);
+    const websiteText = truncateText(rawWebsite, isSquare ? 22 : 30);
+
     bodyMarkup = `
       ${renderSvgLogoBlock(config, padX, padY, 36, safePrimary, safeSecondary)}
-      <text x="${padX + 48}" y="${padY + 21}" fill="${safePrimary}" font-family="${displayFont}" font-size="22" font-weight="600">${companyName}</text>
-      <text x="${padX + 48}" y="${padY + 41}" fill="${safeMuted}" font-family="${bodyFont}" font-size="13">${companyTagline}</text>
+      <text x="${padX + 48}" y="${padY + 21}" fill="${safePrimary}" font-family="${displayFont}" font-size="${fitFontSize(companyText, 22, innerW - 48)}" font-weight="600">${escapeXml(companyText)}</text>
+      <text x="${padX + 48}" y="${padY + 41}" fill="${safeMuted}" font-family="${bodyFont}" font-size="${fitFontSize(taglineText, 13, innerW - 48, 0.5)}">${escapeXml(taglineText)}</text>
       <line x1="${padX}" y1="${Math.round(H * 0.56)}" x2="${W - padX}" y2="${Math.round(H * 0.56)}" stroke="${safeBorder}" stroke-width="1.4"/>
-      <text x="${padX}" y="${Math.round(H * 0.69)}" fill="${safePrimary}" font-family="${displayFont}" font-size="32" font-weight="600" letter-spacing="-0.6">${fullName}</text>
-      <text x="${padX}" y="${Math.round(H * 0.78)}" fill="${safeSecondary}" font-family="${bodyFont}" font-size="18" font-weight="500">${primaryRole}</text>
-      <text x="${padX}" y="${Math.round(H * 0.86)}" fill="${safeMuted}" font-family="${bodyFont}" font-size="16">${secondaryRole}</text>
-      <text x="${W - padX}" y="${Math.round(H * 0.67)}" text-anchor="end" fill="${safePrimary}" font-family="JetBrains Mono, monospace" font-size="15">${phone}</text>
-      <text x="${W - padX}" y="${Math.round(H * 0.75)}" text-anchor="end" fill="${safePrimary}" font-family="${bodyFont}" font-size="16">${email}</text>
-      <text x="${W - padX}" y="${Math.round(H * 0.83)}" text-anchor="end" fill="${safeMuted}" font-family="${bodyFont}" font-size="15">${location}</text>
-      <text x="${W - padX}" y="${Math.round(H * 0.91)}" text-anchor="end" fill="${safeMuted}" font-family="${bodyFont}" font-size="15">${website}</text>
+      <text x="${padX}" y="${Math.round(H * 0.69)}" fill="${safePrimary}" font-family="${displayFont}" font-size="${fitFontSize(nameText, isSquare ? 26 : 32, leftMaxW)}" font-weight="600" letter-spacing="-0.6">${escapeXml(nameText)}</text>
+      <text x="${padX}" y="${Math.round(H * 0.78)}" fill="${safeSecondary}" font-family="${bodyFont}" font-size="${fitFontSize(primaryRoleText, isSquare ? 15 : 18, leftMaxW)}" font-weight="500">${escapeXml(primaryRoleText)}</text>
+      <text x="${padX}" y="${Math.round(H * 0.86)}" fill="${safeMuted}" font-family="${bodyFont}" font-size="${fitFontSize(secondaryRoleText, isSquare ? 14 : 16, leftMaxW)}">${escapeXml(secondaryRoleText)}</text>
+      <text x="${W - padX}" y="${Math.round(H * 0.67)}" text-anchor="end" fill="${safePrimary}" font-family="JetBrains Mono, monospace" font-size="${fitFontSize(phoneText, isSquare ? 12 : 15, rightMaxW, 0.6)}">${escapeXml(phoneText)}</text>
+      <text x="${W - padX}" y="${Math.round(H * 0.75)}" text-anchor="end" fill="${safePrimary}" font-family="${bodyFont}" font-size="${fitFontSize(emailText, isSquare ? 12.5 : 15.5, rightMaxW, 0.52)}">${escapeXml(emailText)}</text>
+      <text x="${W - padX}" y="${Math.round(H * 0.83)}" text-anchor="end" fill="${safeMuted}" font-family="${bodyFont}" font-size="${fitFontSize(locationText, isSquare ? 12.5 : 15, rightMaxW, 0.52)}">${escapeXml(locationText)}</text>
+      <text x="${W - padX}" y="${Math.round(H * 0.91)}" text-anchor="end" fill="${safeMuted}" font-family="${bodyFont}" font-size="${fitFontSize(websiteText, isSquare ? 12.5 : 15, rightMaxW, 0.52)}">${escapeXml(websiteText)}</text>
     `;
   } else {
     const col2X = Math.round(W * 0.52);
     const contactY = Math.round(H * 0.68);
+    const identityMaxW = Math.round(innerW * 0.56);
+    const companyMaxW = Math.round(innerW * 0.36);
+    const contactMaxW = Math.round(W * 0.44 - padX - 24);
+    const nameText = truncateText(rawFullName, isSquare ? 22 : 30);
+    const primaryRoleText = truncateText(rawPrimaryRole, roleCap);
+    const secondaryRoleText = truncateText(rawSecondaryRole, roleCap);
+    const companyText = truncateText(rawCompanyName, isSquare ? 16 : 22);
+    const taglineText = truncateText(rawTagline, isSquare ? 24 : 34);
+    const phoneText = truncateText(rawPhone, contactCap);
+    const emailText = truncateText(rawEmail, contactCap);
+    const locationText = truncateText(rawLocation, contactCap);
+    const websiteText = truncateText(rawWebsite, contactCap);
+
     bodyMarkup = `
-      <text x="${padX}" y="${padY + 34}" fill="${safePrimary}" font-family="${displayFont}" font-size="34" font-weight="600" letter-spacing="-0.8">${fullName}</text>
-      <text x="${padX}" y="${padY + 68}" fill="${safeSecondary}" font-family="${bodyFont}" font-size="19" font-weight="500">${primaryRole}</text>
-      <text x="${padX}" y="${padY + 94}" fill="${safeMuted}" font-family="${bodyFont}" font-size="18">${secondaryRole}</text>
+      <text x="${padX}" y="${padY + 34}" fill="${safePrimary}" font-family="${displayFont}" font-size="${fitFontSize(nameText, isSquare ? 27 : 34, identityMaxW)}" font-weight="600" letter-spacing="-0.8">${escapeXml(nameText)}</text>
+      <text x="${padX}" y="${padY + 68}" fill="${safeSecondary}" font-family="${bodyFont}" font-size="${fitFontSize(primaryRoleText, isSquare ? 15.5 : 19, identityMaxW)}" font-weight="500">${escapeXml(primaryRoleText)}</text>
+      <text x="${padX}" y="${padY + 94}" fill="${safeMuted}" font-family="${bodyFont}" font-size="${fitFontSize(secondaryRoleText, isSquare ? 14.5 : 18, identityMaxW)}">${escapeXml(secondaryRoleText)}</text>
       ${renderSvgLogoBlock(config, W - padX - 34, padY, 34, safePrimary, safeSecondary)}
-      <text x="${W - padX - 46}" y="${padY + 21}" text-anchor="end" fill="${safePrimary}" font-family="${displayFont}" font-size="22" font-weight="600">${companyName}</text>
-      <text x="${W - padX - 46}" y="${padY + 42}" text-anchor="end" fill="${safeMuted}" font-family="${bodyFont}" font-size="13">${companyTagline}</text>
+      <text x="${W - padX - 46}" y="${padY + 21}" text-anchor="end" fill="${safePrimary}" font-family="${displayFont}" font-size="${fitFontSize(companyText, isSquare ? 17 : 22, companyMaxW)}" font-weight="600">${escapeXml(companyText)}</text>
+      <text x="${W - padX - 46}" y="${padY + 42}" text-anchor="end" fill="${safeMuted}" font-family="${bodyFont}" font-size="${fitFontSize(taglineText, isSquare ? 11 : 13, companyMaxW, 0.5)}">${escapeXml(taglineText)}</text>
       <line x1="${padX}" y1="${Math.round(H * 0.54)}" x2="${W - padX}" y2="${Math.round(H * 0.54)}" stroke="${safeBorder}" stroke-width="1.4"/>
       <g transform="translate(${padX}, ${contactY})">
         <path d="M16.5 12.69v2.25a1.5 1.5 0 0 1-1.635 1.5 14.84 14.84 0 0 1-6.472-2.303 14.62 14.62 0 0 1-4.5-4.5A14.84 14.84 0 0 1 1.59 3.105 1.5 1.5 0 0 1 3.082 1.5h2.25a1.5 1.5 0 0 1 1.5 1.29c.095.72.27 1.428.525 2.108a1.5 1.5 0 0 1-.338 1.582l-.952.953a12 12 0 0 0 4.5 4.5l.953-.952a1.5 1.5 0 0 1 1.582-.338c.68.255 1.388.43 2.108.525a1.5 1.5 0 0 1 1.29 1.522Z" stroke="${safeSecondary}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-        <text x="28" y="14" fill="${safePrimary}" font-family="JetBrains Mono, monospace" font-size="16">${phone}</text>
+        <text x="28" y="14" fill="${safePrimary}" font-family="JetBrains Mono, monospace" font-size="${fitFontSize(phoneText, isSquare ? 12 : 15.5, contactMaxW, 0.6)}">${escapeXml(phoneText)}</text>
       </g>
       <g transform="translate(${col2X}, ${contactY})">
         <rect x="1.5" y="3" width="15" height="12" rx="2" stroke="${safeSecondary}" stroke-width="1.5" fill="none"/>
         <path d="M2 4.5L9 9.5L16 4.5" stroke="${safeSecondary}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-        <text x="28" y="14" fill="${safePrimary}" font-family="${bodyFont}" font-size="17">${email}</text>
+        <text x="28" y="14" fill="${safePrimary}" font-family="${bodyFont}" font-size="${fitFontSize(emailText, isSquare ? 12.5 : 16.5, contactMaxW, 0.52)}">${escapeXml(emailText)}</text>
       </g>
       <g transform="translate(${padX}, ${contactY + 48})">
         <path d="M15 7.5c0 4.5-6 9-6 9s-6-4.5-6-9a6 6 0 0 1 12 0Z" stroke="${safeSecondary}" stroke-width="1.5" fill="none"/>
         <circle cx="9" cy="7.5" r="2" stroke="${safeSecondary}" stroke-width="1.5" fill="none"/>
-        <text x="28" y="14" fill="${safeMuted}" font-family="${bodyFont}" font-size="17">${location}</text>
+        <text x="28" y="14" fill="${safeMuted}" font-family="${bodyFont}" font-size="${fitFontSize(locationText, isSquare ? 12.5 : 16.5, contactMaxW, 0.52)}">${escapeXml(locationText)}</text>
       </g>
       <g transform="translate(${col2X}, ${contactY + 48})">
         <circle cx="9" cy="9" r="7.5" stroke="${safeSecondary}" stroke-width="1.5" fill="none"/>
         <path d="M1.5 9h15M9 1.5a11.5 11.5 0 0 1 3 7.5 11.5 11.5 0 0 1-3 7.5 11.5 11.5 0 0 1-3-7.5 11.5 11.5 0 0 1 3-7.5Z" stroke="${safeSecondary}" stroke-width="1.5" fill="none"/>
-        <text x="28" y="14" fill="${safeMuted}" font-family="${bodyFont}" font-size="17">${website}</text>
+        <text x="28" y="14" fill="${safeMuted}" font-family="${bodyFont}" font-size="${fitFontSize(websiteText, isSquare ? 12.5 : 16.5, contactMaxW, 0.52)}">${escapeXml(websiteText)}</text>
       </g>
     `;
   }
@@ -195,6 +287,7 @@ export function generateBackCardSvg(
 ): string {
   const W = Math.round(dimension.widthMm * 10);
   const H = Math.round(dimension.heightMm * 10);
+  const isSquare = dimension.id === 'square-modern';
 
   const fontPair =
     FONT_PAIRINGS.find((f) => f.id === config.fontPairingId) ?? FONT_PAIRINGS[0];
@@ -242,10 +335,10 @@ export function generateBackCardSvg(
   );
 
   const {data} = config;
-  const companyName = escapeXml(data.companyName || 'Company');
-  const companyTagline = escapeXml(data.companyTagline);
-  const fullName = escapeXml(data.fullName);
-  const website = escapeXml(data.website);
+  const rawCompanyName = (data.companyName || 'Company').trim();
+  const rawTagline = data.companyTagline.trim();
+  const rawFullName = data.fullName.trim();
+  const rawWebsite = data.website.trim();
   const scanLabel =
     config.qrMode === 'vcard' ? 'Scan to save contact' : 'Scan to open website';
 
@@ -254,14 +347,16 @@ export function generateBackCardSvg(
   );
   const nfc = config.nfcConfig ?? DEFAULT_NFC_CONFIG;
   const showNfcBadge = nfc.enabled && nfc.showBadgeOnBack;
-  const nfcInstruction = escapeXml(
+  const nfcInstructionText = truncateText(
     nfc.tapInstruction.trim() || 'Tap phone to save contact',
+    isSquare ? 26 : 36,
   );
-  const shortcutsSummary = escapeXml(
+  const shortcutsSummaryText = truncateText(
     shortcuts
       .slice(0, 3)
       .map((s) => s.label)
       .join(' · '),
+    isSquare ? 28 : 42,
   );
 
   const renderSvgNfcIcon = (x: number, y: number, size: number, color: string) => {
@@ -275,16 +370,19 @@ export function generateBackCardSvg(
     </g>`;
   };
 
+  const padX = Math.round(W * 0.085);
+  const padY = Math.round(H * 0.13);
+  const boxSize = Math.round(Math.min(W, H) * (isSquare ? 0.34 : 0.38));
+  const boxX = W - padX - boxSize;
+  const leftBudget = config.includeQrOnBack ? Math.max(180, boxX - padX - 24) : W - padX * 2;
+
   let qrSection = '';
   if (config.includeQrOnBack) {
     const qrPayload = getQrPayload(data, config.qrMode, shortcuts);
     const {moduleCount, pathData} = buildQrPathData(qrPayload);
-    const boxSize = Math.round(Math.min(W, H) * 0.38);
     const qrSize = boxSize - 28;
     const scale = qrSize / moduleCount;
-    const boxX = W - Math.round(W * 0.085) - boxSize;
     const boxY = Math.round((H - boxSize) / 2) - 10;
-
     const safeQrBorder = sanitizeHexColor(palette.borderColor, '#D6E0DC');
 
     qrSection = `
@@ -292,30 +390,32 @@ export function generateBackCardSvg(
       <g transform="translate(${boxX + 14}, ${boxY + 14}) scale(${scale.toFixed(4)})">
         <path d="${pathData}" fill="${qrForeground}"/>
       </g>
-      <text x="${boxX + Math.round(boxSize / 2)}" y="${boxY + boxSize + 26}" text-anchor="middle" fill="${mutedText}" font-family="${bodyFont}" font-size="14" font-weight="500">${scanLabel}</text>
+      <text x="${boxX + Math.round(boxSize / 2)}" y="${boxY + boxSize + 26}" text-anchor="middle" fill="${mutedText}" font-family="${bodyFont}" font-size="${fitFontSize(scanLabel, 14, boxSize + 20, 0.52)}" font-weight="500">${scanLabel}</text>
     `;
   }
 
-  const padX = Math.round(W * 0.085);
-  const padY = Math.round(H * 0.13);
+  const companyText = truncateText(rawCompanyName, isSquare ? 18 : 26);
+  const taglineText = truncateText(rawTagline, isSquare ? 24 : 38);
+  const fullNameText = truncateText(rawFullName, isSquare ? 22 : 30);
+  const websiteText = truncateText(rawWebsite, isSquare ? 24 : 34);
 
   const nfcYOffset = shortcuts.length > 0 ? H - padY - 78 : H - padY - 56;
   const nfcQrMarkup = showNfcBadge
     ? `${renderSvgNfcIcon(padX, nfcYOffset - 15, 18, accentMark)}
-       <text x="${padX + 24}" y="${nfcYOffset}" fill="${escapeXml(accentMark)}" font-family="${bodyFont}" font-size="14" font-weight="500">${nfcInstruction}</text>`
+       <text x="${padX + 24}" y="${nfcYOffset}" fill="${escapeXml(accentMark)}" font-family="${bodyFont}" font-size="${fitFontSize(nfcInstructionText, 14, leftBudget - 24, 0.52)}" font-weight="500">${escapeXml(nfcInstructionText)}</text>`
     : '';
   const shortcutsQrMarkup =
     shortcuts.length > 0
-      ? `<text x="${padX}" y="${H - padY - 52}" fill="${escapeXml(mutedText)}" font-family="${bodyFont}" font-size="13">${shortcutsSummary}</text>`
+      ? `<text x="${padX}" y="${H - padY - 52}" fill="${escapeXml(mutedText)}" font-family="${bodyFont}" font-size="${fitFontSize(shortcutsSummaryText, 13, leftBudget, 0.52)}">${escapeXml(shortcutsSummaryText)}</text>`
       : '';
 
   const nfcCenterMarkup = showNfcBadge
-    ? `${renderSvgNfcIcon(Math.round(W / 2 - 92), Math.round(H / 2 + 74), 16, accentMark)}
-       <text x="${Math.round(W / 2 + 10)}" y="${Math.round(H / 2 + 87)}" text-anchor="middle" fill="${escapeXml(accentMark)}" font-family="${bodyFont}" font-size="14" font-weight="500">${nfcInstruction}</text>`
+    ? `${renderSvgNfcIcon(Math.round(W / 2 - 96), Math.round(H / 2 + 74), 16, accentMark)}
+       <text x="${Math.round(W / 2 + 10)}" y="${Math.round(H / 2 + 87)}" text-anchor="middle" fill="${escapeXml(accentMark)}" font-family="${bodyFont}" font-size="${fitFontSize(nfcInstructionText, 14, W - padX * 2 - 32, 0.52)}" font-weight="500">${escapeXml(nfcInstructionText)}</text>`
     : '';
   const shortcutsCenterMarkup =
     shortcuts.length > 0
-      ? `<text x="${Math.round(W / 2)}" y="${Math.round(H / 2 + (showNfcBadge ? 112 : 84))}" text-anchor="middle" fill="${escapeXml(mutedText)}" font-family="${bodyFont}" font-size="13">${shortcutsSummary}</text>`
+      ? `<text x="${Math.round(W / 2)}" y="${Math.round(H / 2 + (showNfcBadge ? 112 : 84))}" text-anchor="middle" fill="${escapeXml(mutedText)}" font-family="${bodyFont}" font-size="${fitFontSize(shortcutsSummaryText, 13, W - padX * 2, 0.52)}">${escapeXml(shortcutsSummaryText)}</text>`
       : '';
 
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -332,18 +432,18 @@ export function generateBackCardSvg(
     config.includeQrOnBack
       ? `
     ${renderSvgLogoBlock(config, padX, padY, 48, mainText, accentMark)}
-    <text x="${padX + 62}" y="${padY + 26}" fill="${escapeXml(mainText)}" font-family="${displayFont}" font-size="27" font-weight="600">${companyName}</text>
-    <text x="${padX + 62}" y="${padY + 50}" fill="${escapeXml(mutedText)}" font-family="${bodyFont}" font-size="15">${companyTagline}</text>
+    <text x="${padX + 62}" y="${padY + 26}" fill="${escapeXml(mainText)}" font-family="${displayFont}" font-size="${fitFontSize(companyText, isSquare ? 22 : 27, leftBudget - 62)}" font-weight="600">${escapeXml(companyText)}</text>
+    <text x="${padX + 62}" y="${padY + 50}" fill="${escapeXml(mutedText)}" font-family="${bodyFont}" font-size="${fitFontSize(taglineText, 15, leftBudget - 62, 0.52)}">${escapeXml(taglineText)}</text>
     ${nfcQrMarkup}
     ${shortcutsQrMarkup}
-    <text x="${padX}" y="${H - padY - 26}" fill="${escapeXml(mainText)}" font-family="${bodyFont}" font-size="18" font-weight="500">${fullName}</text>
-    <text x="${padX}" y="${H - padY}" fill="${escapeXml(mutedText)}" font-family="${bodyFont}" font-size="15">${website}</text>
+    <text x="${padX}" y="${H - padY - 26}" fill="${escapeXml(mainText)}" font-family="${bodyFont}" font-size="${fitFontSize(fullNameText, 18, leftBudget)}" font-weight="500">${escapeXml(fullNameText)}</text>
+    <text x="${padX}" y="${H - padY}" fill="${escapeXml(mutedText)}" font-family="${bodyFont}" font-size="${fitFontSize(websiteText, 15, leftBudget, 0.52)}">${escapeXml(websiteText)}</text>
     ${qrSection}
   `
       : `
     ${renderSvgLogoBlock(config, Math.round(W / 2 - 28), Math.round(H / 2 - 58), 56, mainText, accentMark)}
-    <text x="${Math.round(W / 2)}" y="${Math.round(H / 2 + 24)}" text-anchor="middle" fill="${escapeXml(mainText)}" font-family="${displayFont}" font-size="28" font-weight="600">${companyName}</text>
-    <text x="${Math.round(W / 2)}" y="${Math.round(H / 2 + 52)}" text-anchor="middle" fill="${escapeXml(mutedText)}" font-family="${bodyFont}" font-size="16">${companyTagline}</text>
+    <text x="${Math.round(W / 2)}" y="${Math.round(H / 2 + 24)}" text-anchor="middle" fill="${escapeXml(mainText)}" font-family="${displayFont}" font-size="${fitFontSize(companyText, 28, W - padX * 2)}" font-weight="600">${escapeXml(companyText)}</text>
+    <text x="${Math.round(W / 2)}" y="${Math.round(H / 2 + 52)}" text-anchor="middle" fill="${escapeXml(mutedText)}" font-family="${bodyFont}" font-size="${fitFontSize(taglineText, 16, W - padX * 2, 0.52)}">${escapeXml(taglineText)}</text>
     ${nfcCenterMarkup}
     ${shortcutsCenterMarkup}
   `

@@ -508,7 +508,7 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
                       </span>
                     </div>
                     <p className="text-[11px] text-[#5A626A] truncate">
-                      Uploads to your &ldquo;Card Atelier&rdquo; folder
+                      Uploads to your &ldquo;Card Atelier&rdquo; folder (session-only access)
                     </p>
                   </div>
                 </div>

@@ -55,9 +55,92 @@ import {
 } from '../utils/sanitization';
 
 const knownPersistedCardIds = new Set<string>();
+const knownPersistedLogoIds = new Set<string>();
 const inFlightProfileEnsure = new Map<string, Promise<UserProfileData>>();
 const LIBRARY_STORAGE_PREFIX = 'card_atelier_library_v2_';
 const PENDING_BIZ_PREFIX = 'card_atelier_pending_biz_';
+const PENDING_SIGNUP_PREFIX = 'card_atelier_pending_signup_';
+const SAFE_LOGO_DATA_URL_REGEX =
+  /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+const MAX_CLOUD_LOGO_LENGTH = 90_000;
+
+export interface PendingSignupData {
+  displayName: string;
+  businessName: string;
+}
+
+function normalizeEmailKey(email?: string | null): string {
+  return (email ?? '').trim().toLowerCase();
+}
+
+export function savePendingSignupData(
+  email: string,
+  displayName: string,
+  businessName: string,
+): void {
+  const emailKey = normalizeEmailKey(email);
+  if (!emailKey) return;
+  try {
+    const payload: PendingSignupData = {
+      displayName: sanitizeText(displayName.trim(), 80),
+      businessName: sanitizeText(businessName.trim(), 80),
+    };
+    window.sessionStorage.setItem(
+      `${PENDING_SIGNUP_PREFIX}${emailKey}`,
+      JSON.stringify(payload),
+    );
+  } catch {
+    // Ignore storage errors cleanly
+  }
+}
+
+export function peekPendingSignupData(
+  email?: string | null,
+): PendingSignupData | null {
+  const emailKey = normalizeEmailKey(email);
+  if (!emailKey) return null;
+  try {
+    const raw = window.sessionStorage.getItem(
+      `${PENDING_SIGNUP_PREFIX}${emailKey}`,
+    );
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingSignupData>;
+    return {
+      displayName:
+        typeof parsed.displayName === 'string' ? parsed.displayName : '',
+      businessName:
+        typeof parsed.businessName === 'string' ? parsed.businessName : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function consumePendingSignupData(
+  email?: string | null,
+): PendingSignupData | null {
+  const data = peekPendingSignupData(email);
+  clearPendingSignupData(email);
+  return data;
+}
+
+function clearPendingSignupData(email?: string | null): void {
+  try {
+    const emailKey = normalizeEmailKey(email);
+    if (emailKey) {
+      window.sessionStorage.removeItem(`${PENDING_SIGNUP_PREFIX}${emailKey}`);
+      return;
+    }
+    for (let i = window.sessionStorage.length - 1; i >= 0; i -= 1) {
+      const key = window.sessionStorage.key(i);
+      if (key?.startsWith(PENDING_SIGNUP_PREFIX)) {
+        window.sessionStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Ignore storage errors cleanly
+  }
+}
 
 function savePendingBusinessName(uid: string, businessName: string): void {
   if (!businessName) return;
@@ -68,16 +151,35 @@ function savePendingBusinessName(uid: string, businessName: string): void {
   }
 }
 
-function consumePendingBusinessName(uid: string): string {
+export function peekPendingBusinessName(
+  uid?: string | null,
+  email?: string | null,
+): string {
+  try {
+    if (uid) {
+      const byUid = window.sessionStorage.getItem(`${PENDING_BIZ_PREFIX}${uid}`);
+      if (byUid) return byUid;
+    }
+  } catch {
+    // Ignore storage errors cleanly
+  }
+  return peekPendingSignupData(email)?.businessName ?? '';
+}
+
+function consumePendingBusinessName(
+  uid: string,
+  email?: string | null,
+): string {
+  const pendingSignup = consumePendingSignupData(email);
   try {
     const key = `${PENDING_BIZ_PREFIX}${uid}`;
     const value = window.sessionStorage.getItem(key) ?? '';
     if (value) {
       window.sessionStorage.removeItem(key);
     }
-    return value;
+    return value || pendingSignup?.businessName || '';
   } catch {
-    return '';
+    return pendingSignup?.businessName ?? '';
   }
 }
 
@@ -85,10 +187,44 @@ function clearPendingBusinessName(uid?: string): void {
   try {
     if (uid) {
       window.sessionStorage.removeItem(`${PENDING_BIZ_PREFIX}${uid}`);
+      return;
+    }
+    for (let i = window.sessionStorage.length - 1; i >= 0; i -= 1) {
+      const key = window.sessionStorage.key(i);
+      if (key?.startsWith(PENDING_BIZ_PREFIX)) {
+        window.sessionStorage.removeItem(key);
+      }
     }
   } catch {
     // Ignore storage errors cleanly
   }
+}
+
+/**
+ * Resolves the best human-readable name for a signed-in user across profile state,
+ * Firebase Auth displayName, pending signup form data, and email prefix.
+ */
+export function resolveUserDisplayName(
+  user: User | null,
+  profile?: UserProfileData | null,
+): string {
+  const profileName = profile?.displayName?.trim() ?? '';
+  if (profileName && profileName.toLowerCase() !== 'user') {
+    return profileName;
+  }
+  const authName = user?.displayName?.trim() ?? '';
+  if (authName && authName.toLowerCase() !== 'user') {
+    return authName;
+  }
+  const pendingName = peekPendingSignupData(user?.email)?.displayName?.trim() ?? '';
+  if (pendingName && pendingName.toLowerCase() !== 'user') {
+    return pendingName;
+  }
+  const emailPrefix = user?.email?.split('@')[0]?.trim() ?? '';
+  if (emailPrefix) {
+    return sanitizeText(emailPrefix, 80).trim();
+  }
+  return profileName || authName || '';
 }
 
 const VALID_DIMENSIONS = new Set([
@@ -126,8 +262,9 @@ const VALID_NFC_ACTIONS = new Set<NfcTapAction>([
   'shortcut',
 ]);
 
-export function clearUserLocalStorage(uid?: string): void {
+export function clearUserLocalStorage(uid?: string, email?: string | null): void {
   clearPendingBusinessName(uid);
+  clearPendingSignupData(email);
   try {
     window.localStorage.removeItem('card_atelier_library_v2');
     if (uid) {
@@ -292,11 +429,19 @@ export async function signUpWithEmail(
 ): Promise<User> {
   const safeName = sanitizeText(displayName.trim(), 80) || 'User';
   const safeBusiness = sanitizeText(businessName.trim(), 80);
-  const credential = await createUserWithEmailAndPassword(
-    auth,
-    email.trim(),
-    password,
-  );
+  // Save before creating the Auth user so onAuthStateChanged reads the real name immediately
+  savePendingSignupData(email, safeName, safeBusiness);
+  let credential;
+  try {
+    credential = await createUserWithEmailAndPassword(
+      auth,
+      email.trim(),
+      password,
+    );
+  } catch (error) {
+    clearPendingSignupData(email);
+    throw error;
+  }
   await updateProfile(credential.user, {displayName: safeName});
   if (safeBusiness) {
     savePendingBusinessName(credential.user.uid, safeBusiness);
@@ -330,9 +475,11 @@ export async function signInWithEmail(
 
 export async function signOutUser(): Promise<void> {
   const uid = auth.currentUser?.uid;
+  const email = auth.currentUser?.email;
   knownPersistedCardIds.clear();
+  knownPersistedLogoIds.clear();
   inFlightProfileEnsure.clear();
-  clearUserLocalStorage(uid);
+  clearUserLocalStorage(uid, email);
   await signOut(auth);
 }
 
@@ -375,22 +522,36 @@ export function ensureUserProfile(
     try {
       const snap = await getDoc(docRef);
       if (snap.exists()) {
-        consumePendingBusinessName(user.uid);
+        const pendingBusiness = peekPendingBusinessName(user.uid, user.email);
+        const pendingName = peekPendingSignupData(user.email)?.displayName ?? '';
+        consumePendingBusinessName(user.uid, user.email);
         const data = snap.data();
+        const storedName = String(data.displayName ?? '').trim();
+        const resolvedName =
+          storedName && storedName.toLowerCase() !== 'user'
+            ? storedName
+            : sanitizeText(user.displayName ?? pendingName, 80).trim() ||
+              sanitizeText(user.email?.split('@')[0] ?? 'User', 80) ||
+              'User';
+        const storedBusiness = String(data.businessName ?? '').trim();
         return {
           uid: String(data.uid ?? user.uid),
-          displayName: String(data.displayName ?? user.displayName ?? 'User'),
-          businessName: String(data.businessName ?? ''),
+          displayName: resolvedName,
+          businessName: storedBusiness || pendingBusiness,
           email: String(data.email ?? user.email ?? ''),
         };
       }
 
+      const pendingSignup = peekPendingSignupData(user.email);
       const displayName =
         sanitizeText(user.displayName ?? '', 80).trim() ||
+        sanitizeText(pendingSignup?.displayName ?? '', 80).trim() ||
         sanitizeText(user.email?.split('@')[0] ?? 'User', 80) ||
         'User';
       const safeEmail = sanitizeText(user.email ?? '', 120);
-      const pendingBusiness = consumePendingBusinessName(user.uid);
+      const pendingBusiness = user.emailVerified
+        ? consumePendingBusinessName(user.uid, user.email)
+        : peekPendingBusinessName(user.uid, user.email);
       const safeBusiness = sanitizeText(businessName ?? pendingBusiness, 80);
 
       if (user.emailVerified) {
@@ -434,6 +595,10 @@ export async function updateUserAccountProfile(
   await updateProfile(user, {displayName: safeName});
 
   if (!user.emailVerified) {
+    savePendingSignupData(user.email ?? '', safeName, safeBusiness);
+    if (safeBusiness) {
+      savePendingBusinessName(user.uid, safeBusiness);
+    }
     return {
       uid: user.uid,
       displayName: safeName,
@@ -674,6 +839,101 @@ export async function saveCardToFirestore(
   }
 }
 
+export async function fetchUserCardLogos(
+  uid: string,
+): Promise<Map<string, string>> {
+  const path = 'cardLogos';
+  try {
+    const logosQuery = query(
+      collection(db, path),
+      where('ownerId', '==', uid),
+      limit(50),
+    );
+    const snapshot = await getDocs(logosQuery);
+    const map = new Map<string, string>();
+    snapshot.docs.forEach((docSnap) => {
+      const raw = docSnap.data();
+      const cardId = sanitizeCardId(String(raw.cardId ?? docSnap.id));
+      const dataUrl = typeof raw.dataUrl === 'string' ? raw.dataUrl : '';
+      if (
+        dataUrl.length >= 30 &&
+        dataUrl.length <= MAX_CLOUD_LOGO_LENGTH &&
+        SAFE_LOGO_DATA_URL_REGEX.test(dataUrl)
+      ) {
+        knownPersistedLogoIds.add(cardId);
+        map.set(cardId, dataUrl);
+      }
+    });
+    return map;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveCardLogoToFirestore(
+  uid: string,
+  cardId: string,
+  dataUrl: string,
+): Promise<void> {
+  if (
+    dataUrl.length < 30 ||
+    dataUrl.length > MAX_CLOUD_LOGO_LENGTH ||
+    !SAFE_LOGO_DATA_URL_REGEX.test(dataUrl)
+  ) {
+    throw new Error('Custom logo exceeds the supported format or size for cloud sync.');
+  }
+
+  const safeId = sanitizeCardId(cardId);
+  const path = `cardLogos/${safeId}`;
+  const docRef = doc(db, 'cardLogos', safeId);
+
+  try {
+    let existsInCloud = knownPersistedLogoIds.has(safeId);
+    if (!existsInCloud) {
+      const snap = await getDoc(docRef);
+      existsInCloud = snap.exists();
+    }
+
+    if (existsInCloud) {
+      await updateDoc(docRef, {
+        dataUrl,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(docRef, {
+        cardId: safeId,
+        ownerId: uid,
+        dataUrl,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    knownPersistedLogoIds.add(safeId);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteCardLogoFromFirestore(
+  cardId: string,
+): Promise<void> {
+  const safeId = sanitizeCardId(cardId);
+  const path = `cardLogos/${safeId}`;
+  const docRef = doc(db, 'cardLogos', safeId);
+
+  try {
+    if (!knownPersistedLogoIds.has(safeId)) {
+      const snap = await getDoc(docRef);
+      if (!snap.exists()) {
+        return;
+      }
+    }
+    await deleteDoc(docRef);
+    knownPersistedLogoIds.delete(safeId);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function deleteCardFromFirestore(cardId: string): Promise<void> {
   const safeId = sanitizeCardId(cardId);
   const path = `cards/${safeId}`;
@@ -682,6 +942,11 @@ export async function deleteCardFromFirestore(cardId: string): Promise<void> {
     knownPersistedCardIds.delete(safeId);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+  try {
+    await deleteCardLogoFromFirestore(safeId);
+  } catch {
+    // Best-effort logo cleanup should not block card deletion confirmation
   }
 }
 
@@ -813,7 +1078,7 @@ export async function deleteUserAccount(
 
   // Step 2: Purge all Firestore records owned by the user while auth token is still valid
   if (user.emailVerified) {
-    const ownerCollections = ['cards', 'feedback'] as const;
+    const ownerCollections = ['cards', 'cardLogos', 'feedback'] as const;
     for (const colName of ownerCollections) {
       const colRef = collection(db, colName);
       let hasMore = true;
@@ -855,8 +1120,9 @@ export async function deleteUserAccount(
 
   // Step 3: Clear all in-memory tracking & browser-local user data before deleting auth user
   knownPersistedCardIds.clear();
+  knownPersistedLogoIds.clear();
   inFlightProfileEnsure.clear();
-  clearUserLocalStorage(user.uid);
+  clearUserLocalStorage(user.uid, user.email);
 
   // Step 4: Permanently remove Firebase Auth account
   try {

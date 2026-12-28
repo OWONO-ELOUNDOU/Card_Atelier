@@ -275,6 +275,20 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidCardLogo(data, cardId) {
+      return data.keys().hasAll(['cardId', 'ownerId', 'dataUrl', 'updatedAt'])
+        && data.keys().hasOnly(['cardId', 'ownerId', 'dataUrl', 'updatedAt'])
+        && isValidId(data.cardId)
+        && data.cardId == cardId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.dataUrl is string
+        && data.dataUrl.size() >= 30
+        && data.dataUrl.size() <= 90000
+        && data.dataUrl.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$')
+        && data.updatedAt is timestamp;
+    }
+
     // Private User Profiles (Owner-only PII isolation, no collection list)
     match /users/{userId} {
       allow get: if isValidId(userId) && isSignedIn() && request.auth.uid == userId;
@@ -340,6 +354,30 @@ service cloud.firestore {
           'linkShortcuts',
           'updatedAt'
         ]);
+      allow delete: if isValidId(cardId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // Optimized Custom Card Logos (Stored separately from hot card documents)
+    match /cardLogos/{cardId} {
+      allow get: if isValidId(cardId)
+        && isSignedIn()
+        && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn()
+        && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(cardId)
+        && isVerifiedUser()
+        && isValidCardLogo(incoming(), cardId)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(cardId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid
+        && isValidCardLogo(incoming(), cardId)
+        && incoming().cardId == existing().cardId
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['dataUrl', 'updatedAt']);
       allow delete: if isValidId(cardId)
         && isVerifiedUser()
         && existing().ownerId == request.auth.uid;

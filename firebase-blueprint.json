@@ -253,6 +253,36 @@
         "message",
         "createdAt"
       ]
+    },
+    "CardLogo": {
+      "title": "CardLogo",
+      "description": "Optimized custom logo image stored separately from hot card documents to minimize Firestore write overhead.",
+      "type": "object",
+      "properties": {
+        "cardId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 30,
+          "maxLength": 90000,
+          "pattern": "^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["cardId", "ownerId", "dataUrl", "updatedAt"]
     }
   },
   "firestore": {
@@ -267,6 +297,12 @@
         "$ref": "#/entities/BusinessCard"
       },
       "description": "Created and redesigned business card designs scoped strictly to ownerId."
+    },
+    "/cardLogos/{cardId}": {
+      "schema": {
+        "$ref": "#/entities/CardLogo"
+      },
+      "description": "Optimized custom uploaded card logos stored separately from card documents and scoped strictly to ownerId."
     },
     "/feedback/{feedbackId}": {
       "schema": {

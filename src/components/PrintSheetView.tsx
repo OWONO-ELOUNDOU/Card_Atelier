@@ -1,10 +1,11 @@
-import React from 'react';
+import React, {useState} from 'react';
 import {Cloud, Download, Printer} from 'lucide-react';
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {CARD_DIMENSIONS} from '../data/palettes';
 import type {
   CardDesignConfig,
   CardDimensionSpec,
+  CardSide,
   ColorPalette,
   PrintSheetMode,
 } from '../types/card';
@@ -48,6 +49,7 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
   onPrint,
 }) => {
   const prefersReducedMotion = useReducedMotion();
+  const [multiUpSide, setMultiUpSide] = useState<CardSide>('front');
   const pxW = Math.round((dimension.widthMm / 25.4) * 300);
   const pxH = Math.round((dimension.heightMm / 25.4) * 300);
   const multiUpCount = dimension.id === 'square-modern' ? 6 : 8;
@@ -161,13 +163,43 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         <div className="lg:col-span-8 bg-[#EAECEF] border border-[#E0E4E8] rounded-2xl p-6 sm:p-8 flex flex-col items-center gap-6">
           <div className="w-full max-w-[660px] bg-white border border-[#D4D8DD] shadow-sm p-6 sm:p-10 flex flex-col items-center gap-6">
-            <div className="w-full flex items-center justify-between text-[11px] font-mono text-[#6B747D] tabular-nums">
+            <div className="w-full flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#6B747D] tabular-nums">
               <span>
                 {printMode === 'pair'
                   ? 'PAGE 1 · FRONT & BACK PAIR'
-                  : `PAGE 1 OF 2 · ${multiUpCount}-UP FRONT SHEET`}
+                  : multiUpSide === 'front'
+                    ? `PAGE 1 OF 2 · ${multiUpCount}-UP FRONT SHEET`
+                    : `PAGE 2 OF 2 · ${multiUpCount}-UP BACK SHEET`}
               </span>
-              <span>TRIM: {dimension.label}</span>
+              <div className="flex items-center gap-3">
+                {printMode === 'multi-up' && (
+                  <div
+                    role="group"
+                    aria-label="Multi-up sheet preview side"
+                    className="inline-flex items-center gap-1 p-0.5 rounded-md bg-[#EAECEF] border border-[#DDE1E6] font-sans"
+                  >
+                    {(['front', 'back'] as const).map((side) => {
+                      const active = multiUpSide === side;
+                      return (
+                        <button
+                          key={side}
+                          type="button"
+                          onClick={() => setMultiUpSide(side)}
+                          aria-pressed={active}
+                          className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                            active
+                              ? 'bg-white text-[#171A1D] shadow-xs'
+                              : 'text-[#5A626A] hover:text-[#171A1D]'
+                          }`}
+                        >
+                          {side === 'front' ? 'Fronts (P1)' : 'Backs (P2)'}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                <span>TRIM: {dimension.label}</span>
+              </div>
             </div>
 
             <AnimatePresence mode="wait" initial={false}>
@@ -220,7 +252,7 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
               </motion.div>
             ) : (
               <motion.div
-                key="print-multi-up"
+                key={`print-multi-up-${multiUpSide}`}
                 initial={prefersReducedMotion ? false : {opacity: 0, y: 8}}
                 animate={{opacity: 1, y: 0}}
                 exit={prefersReducedMotion ? undefined : {opacity: 0, y: -4}}
@@ -232,18 +264,26 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
               >
                 {Array.from({length: multiUpCount}).map((_, index) => (
                   <div
-                    key={index}
+                    key={`${multiUpSide}-${index}`}
                     className={
                       showCropMarks
                         ? 'border border-dashed border-[#9CA3AF] p-0.5'
                         : 'border border-black/10'
                     }
                   >
-                    <BusinessCardFront
-                      config={config}
-                      palette={palette}
-                      dimension={dimension}
-                    />
+                    {multiUpSide === 'front' ? (
+                      <BusinessCardFront
+                        config={config}
+                        palette={palette}
+                        dimension={dimension}
+                      />
+                    ) : (
+                      <BusinessCardBack
+                        config={config}
+                        palette={palette}
+                        dimension={dimension}
+                      />
+                    )}
                   </div>
                 ))}
               </motion.div>
