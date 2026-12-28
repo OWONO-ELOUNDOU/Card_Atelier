@@ -219,6 +219,11 @@ export interface Translations {
   stageFlipMode: string;
   stageSideBySideMode: string;
   stageSafeMargins: string;
+  stageFinishAria: string;
+  stageFinishMatte: string;
+  stageFinishFoil: string;
+  stageFinishHolo: string;
+  stageFinishPreviewNote: string;
   stageShowBack: string;
   stageShowFront: string;
   stageFrontFace: string;
@@ -746,6 +751,11 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
     stageFlipMode: 'Interactive Flip',
     stageSideBySideMode: 'Front & Back',
     stageSafeMargins: 'Safe Margins',
+    stageFinishAria: 'Preview surface finish',
+    stageFinishMatte: 'Matte',
+    stageFinishFoil: 'Foil',
+    stageFinishHolo: 'Holo',
+    stageFinishPreviewNote: 'Simulated stage preview — not embedded in print exports',
     stageShowBack: 'Show Back',
     stageShowFront: 'Show Front',
     stageFrontFace: 'Front Face',
@@ -1273,6 +1283,11 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
     stageFlipMode: 'Rotation 3D',
     stageSideBySideMode: 'Recto & Verso',
     stageSafeMargins: 'Marges de sécurité',
+    stageFinishAria: 'Finition simulée de l’aperçu',
+    stageFinishMatte: 'Mat',
+    stageFinishFoil: 'Dorure',
+    stageFinishHolo: 'Holo',
+    stageFinishPreviewNote: 'Simulation visuelle uniquement — non incluse dans les exports',
     stageShowBack: 'Voir le verso',
     stageShowFront: 'Voir le recto',
     stageFrontFace: 'Face avant',

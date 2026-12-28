@@ -1,5 +1,5 @@
 import React, {useState} from 'react';
-import {BookOpen, Download, ExternalLink, RotateCw, Ruler} from 'lucide-react';
+import {BookOpen, Download, ExternalLink, RotateCw, Ruler, Sparkles, Sun} from 'lucide-react';
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {DEFAULT_NFC_CONFIG} from '../data/palettes';
 import {useLanguage} from '../i18n/LanguageContext';
@@ -14,6 +14,7 @@ import {sanitizeFilename, sanitizeWebsiteUrl} from '../utils/sanitization';
 import {downloadTextFile, getNfcTapPayload} from '../utils/vcard';
 import {BusinessCardBack} from './BusinessCardBack';
 import {BusinessCardFront} from './BusinessCardFront';
+import {CardSheenOverlay, type CardFinishPreview} from './CardSheenOverlay';
 import {NfcWaveIcon, ShortcutKindIcon} from './NfcIcons';
 
 interface InteractiveCardStageProps {
@@ -47,19 +48,53 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
   const prefersReducedMotion = useReducedMotion();
   const {t} = useLanguage();
   const [tilt, setTilt] = useState({rotateX: 0, rotateY: 0});
+  const [finish, setFinish] = useState<CardFinishPreview>('none');
+  const [flipPointer, setFlipPointer] = useState({x: 34, y: 28});
+  const [frontPointer, setFrontPointer] = useState({x: 34, y: 28});
+  const [backPointer, setBackPointer] = useState({x: 66, y: 32});
 
   const handleMouseMove = (event: React.MouseEvent<HTMLDivElement>) => {
     if (prefersReducedMotion || viewMode !== 'flip') return;
     const rect = event.currentTarget.getBoundingClientRect();
-    const xRatio = (event.clientX - rect.left) / rect.width - 0.5;
-    const yRatio = (event.clientY - rect.top) / rect.height - 0.5;
+    const normX = (event.clientX - rect.left) / rect.width;
+    const normY = (event.clientY - rect.top) / rect.height;
+    const xRatio = normX - 0.5;
+    const yRatio = normY - 0.5;
     setTilt({
       rotateX: Number((-yRatio * 6).toFixed(2)),
       rotateY: Number((xRatio * 7).toFixed(2)),
     });
+    // Mirror X coordinate when viewing the flipped back face so light tracks the cursor naturally
+    const effectiveX = activeSide === 'back' ? (1 - normX) * 100 : normX * 100;
+    setFlipPointer({
+      x: Number(effectiveX.toFixed(1)),
+      y: Number((normY * 100).toFixed(1)),
+    });
   };
 
-  const resetTilt = () => setTilt({rotateX: 0, rotateY: 0});
+  const resetTilt = () => {
+    setTilt({rotateX: 0, rotateY: 0});
+    setFlipPointer({x: 34, y: 28});
+  };
+
+  const handleSideCardMove = (
+    side: CardSide,
+    event: React.MouseEvent<HTMLDivElement>,
+  ) => {
+    if (prefersReducedMotion || finish === 'none') return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = Number((((event.clientX - rect.left) / rect.width) * 100).toFixed(1));
+    const y = Number((((event.clientY - rect.top) / rect.height) * 100).toFixed(1));
+    if (side === 'front') {
+      setFrontPointer({x, y});
+    } else {
+      setBackPointer({x, y});
+    }
+  };
+
+  const isFrontDark = Boolean(palette.isDarkFront);
+  const isBackDark =
+    config.backVariant === 'inverse' ? !palette.isDarkFront : Boolean(palette.isDarkFront);
 
   const handleFlip = () => {
     onSideChange(activeSide === 'front' ? 'back' : 'front');
@@ -130,7 +165,57 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
           })}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Simulated Surface Finish Toggle (Matte / Metallic Foil / Holographic Sheen) */}
+          <div
+            role="group"
+            aria-label={t.stageFinishAria}
+            className="inline-flex items-center gap-0.5 p-1 rounded-lg bg-[#EAECEF] border border-[#DDE1E6]"
+          >
+            {(
+              [
+                {id: 'none', label: t.stageFinishMatte},
+                {id: 'foil', label: t.stageFinishFoil},
+                {id: 'holographic', label: t.stageFinishHolo},
+              ] as const
+            ).map((option) => {
+              const active = finish === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setFinish(option.id)}
+                  className={`relative inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    active ? 'text-[#171A1D]' : 'text-[#5A626A] hover:text-[#171A1D]'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="stage-finish-pill"
+                      transition={
+                        prefersReducedMotion
+                          ? {duration: 0}
+                          : {type: 'spring', stiffness: 420, damping: 32}
+                      }
+                      className="absolute inset-0 rounded-md bg-white shadow-xs"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="relative z-10 inline-flex items-center gap-1">
+                    {option.id === 'foil' && (
+                      <Sun className="w-3 h-3" aria-hidden="true" />
+                    )}
+                    {option.id === 'holographic' && (
+                      <Sparkles className="w-3 h-3" aria-hidden="true" />
+                    )}
+                    <span>{option.label}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
           <button
             type="button"
             onClick={onToggleGuides}
@@ -212,6 +297,12 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
                       dimension={dimension}
                       showGuides={showGuides}
                     />
+                    <CardSheenOverlay
+                      finish={finish}
+                      pointerX={flipPointer.x}
+                      pointerY={flipPointer.y}
+                      isDarkSurface={isFrontDark}
+                    />
                   </div>
 
                   <div className="absolute inset-0 card-backface-hidden card-rotate-y-180 rounded-xl overflow-hidden shadow-[0_20px_48px_-14px_rgba(18,24,28,0.18)] border border-black/8">
@@ -220,6 +311,12 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
                       palette={palette}
                       dimension={dimension}
                       showGuides={showGuides}
+                    />
+                    <CardSheenOverlay
+                      finish={finish}
+                      pointerX={flipPointer.x}
+                      pointerY={flipPointer.y}
+                      isDarkSurface={isBackDark}
                     />
                   </div>
                 </motion.div>
@@ -254,6 +351,11 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
                   {dimension.label}
                 </span>
               </div>
+              {finish !== 'none' && (
+                <p className="text-[11px] text-[#5A626A] text-center">
+                  {t.stageFinishPreviewNote}
+                </p>
+              )}
             </motion.div>
           ) : (
             <motion.div
@@ -276,12 +378,22 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
                 }}
                 className="flex flex-col gap-2.5"
               >
-                <div className="rounded-xl overflow-hidden shadow-[0_16px_38px_-12px_rgba(18,24,28,0.16)] border border-black/8">
+                <div
+                  className="relative rounded-xl overflow-hidden shadow-[0_16px_38px_-12px_rgba(18,24,28,0.16)] border border-black/8"
+                  onMouseMove={(e) => handleSideCardMove('front', e)}
+                  onMouseLeave={() => setFrontPointer({x: 34, y: 28})}
+                >
                   <BusinessCardFront
                     config={config}
                     palette={palette}
                     dimension={dimension}
                     showGuides={showGuides}
+                  />
+                  <CardSheenOverlay
+                    finish={finish}
+                    pointerX={frontPointer.x}
+                    pointerY={frontPointer.y}
+                    isDarkSurface={isFrontDark}
                   />
                 </div>
                 <span className="text-xs font-medium text-[#5A626A]">
@@ -299,18 +411,33 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
                 }}
                 className="flex flex-col gap-2.5"
               >
-                <div className="rounded-xl overflow-hidden shadow-[0_16px_38px_-12px_rgba(18,24,28,0.16)] border border-black/8">
+                <div
+                  className="relative rounded-xl overflow-hidden shadow-[0_16px_38px_-12px_rgba(18,24,28,0.16)] border border-black/8"
+                  onMouseMove={(e) => handleSideCardMove('back', e)}
+                  onMouseLeave={() => setBackPointer({x: 66, y: 32})}
+                >
                   <BusinessCardBack
                     config={config}
                     palette={palette}
                     dimension={dimension}
                     showGuides={showGuides}
                   />
+                  <CardSheenOverlay
+                    finish={finish}
+                    pointerX={backPointer.x}
+                    pointerY={backPointer.y}
+                    isDarkSurface={isBackDark}
+                  />
                 </div>
                 <span className="text-xs font-medium text-[#5A626A]">
                   {t.stageBackLabel(config.includeQrOnBack)}
                 </span>
               </motion.div>
+              {finish !== 'none' && (
+                <p className="xl:col-span-2 text-[11px] text-[#5A626A] text-center">
+                  {t.stageFinishPreviewNote}
+                </p>
+              )}
             </motion.div>
           )}
         </AnimatePresence>
