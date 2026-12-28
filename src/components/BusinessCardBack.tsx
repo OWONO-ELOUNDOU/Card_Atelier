@@ -69,7 +69,7 @@ export const BusinessCardBack: React.FC<BusinessCardBackProps> = React.memo(({
 
   return (
     <div
-      className={`relative w-full overflow-hidden select-none ${className}`}
+      className={`card-canvas-isolated relative w-full overflow-hidden select-none ${className}`}
       style={{
         aspectRatio: `${dimension.widthMm} / ${dimension.heightMm}`,
         background,

@@ -20,13 +20,17 @@ export type CardLayoutId =
 
 export type BrandEmblemId = 'aperture' | 'prism' | 'monolith' | 'lattice';
 
+export type FontCategory = 'serif' | 'grotesque' | 'mono';
+
 export type FontPairingId =
   | 'jakarta-dm'
   | 'outfit-jakarta'
   | 'cormorant-dm'
   | 'playfair-inter'
   | 'space-dm'
-  | 'merriweather-jakarta';
+  | 'merriweather-jakarta'
+  | 'jetbrains-inter'
+  | 'space-jetbrains';
 
 export type PrintSheetMode = 'pair' | 'multi-up';
 
@@ -97,6 +101,19 @@ export interface NfcConfig {
   showBadgeOnBack: boolean;
 }
 
+export type AvatarMaskShape = 'circle' | 'rounded' | 'square';
+
+export type AvatarBorderStyle = 'none' | 'solid' | 'ring' | 'double';
+
+export type AvatarBorderColorMode = 'accent' | 'primary' | 'border' | 'light';
+
+export interface AvatarStyle {
+  shape: AvatarMaskShape;
+  borderStyle: AvatarBorderStyle;
+  borderWidth: 1 | 2 | 3;
+  borderColorMode: AvatarBorderColorMode;
+}
+
 export interface CardDesignConfig {
   id: string;
   ownerId?: string;
@@ -113,6 +130,8 @@ export interface CardDesignConfig {
   fontPairingId: FontPairingId;
   emblemId: BrandEmblemId;
   customLogoDataUrl?: string;
+  customAvatarDataUrl?: string;
+  avatarStyle?: AvatarStyle;
   backVariant: CardBackVariant;
   includeQrOnBack: boolean;
   qrMode: QrPayloadMode;

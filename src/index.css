@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
@@ -16,6 +17,175 @@
 
   h1, h2, h3, h4 {
     font-family: var(--font-display);
+  }
+}
+
+/* Keep business card previews and QR code boxes strictly in true print colors */
+.card-canvas-isolated {
+  color-scheme: light;
+}
+
+/* Dark mode theme for Card Atelier workspace UI (screen-only; printing always uses true paper colors) */
+@media screen {
+  html.dark {
+    color-scheme: dark;
+  }
+
+  html.dark body {
+    background-color: #111417;
+    color: #eef1f3;
+  }
+
+  html.dark .bg-\[\#F6F7F8\]:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    background-color: #111417;
+  }
+
+  html.dark .bg-\[\#F6F7F8\]\/95:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    background-color: rgba(17, 20, 23, 0.94);
+  }
+
+  html.dark .bg-white:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    background-color: #181c20;
+  }
+
+  html.dark .bg-\[\#FAFBFD\]:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    background-color: #14181b;
+  }
+
+  html.dark .bg-\[\#EAECEF\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .bg-\[\#ECEFF2\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .bg-\[\#E6E9ED\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .bg-\[\#F4F6F7\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .bg-\[\#F1F3F5\]:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    background-color: #20252a;
+  }
+
+  html.dark .bg-\[\#F5F7F6\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .bg-\[\#F4F7F6\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .bg-\[\#EEF4F1\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .bg-\[\#EEF2EF\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .bg-\[\#F2F7F4\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .bg-\[\#E7EFEC\]:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    background-color: #1b2926;
+  }
+
+  html.dark .bg-\[\#1E2D2A\]:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    background-color: #2f4b45;
+  }
+
+  html.dark .nav-active-indicator {
+    background-color: #9ac4b6;
+  }
+
+  html.dark .hover\:bg-\[\#2B3F3B\]:hover:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    background-color: #3b5d56;
+  }
+
+  html.dark .hover\:bg-\[\#F5F7F8\]:hover:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .hover\:bg-\[\#F4F6F7\]:hover:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .hover\:bg-\[\#F1F3F5\]:hover:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .hover\:bg-\[\#F6F7F8\]:hover:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .hover\:bg-\[\#FAFBFD\]:hover:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .hover\:bg-\[\#F9FAFB\]:hover:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    background-color: #23292f;
+  }
+
+  html.dark .hover\:bg-\[\#E7EFEC\]:hover:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    background-color: #243833;
+  }
+
+  html.dark .bg-\[\#FEF2F2\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .hover\:bg-\[\#FEF2F2\]:hover:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    background-color: #2d1719;
+  }
+
+  html.dark .bg-\[\#FEFCE8\]:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    background-color: #2a2414;
+  }
+
+  html.dark .bg-\[\#171A1D\]\/45:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    background-color: rgba(5, 7, 9, 0.72);
+  }
+
+  html.dark .border-\[\#E2E6EA\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .border-\[\#DCE0E5\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .border-\[\#DDE1E6\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .border-\[\#E6E9ED\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .border-\[\#ECEFF2\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .border-\[\#E0E4E8\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .border-\[\#E5E7EB\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .border-\[\#CFD5DC\]:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    border-color: #2a3138;
+  }
+
+  html.dark .border-\[\#1E2D2A\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .border-\[\#C6D8D1\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .border-\[\#DCE6E2\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .border-\[\#D6E0DC\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .border-\[\#B8D4C9\]:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    border-color: #4d7368;
+  }
+
+  html.dark .border-\[\#FCA5A5\]:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    border-color: #7f2f34;
+  }
+
+  html.dark .border-\[\#FDE68A\]:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    border-color: #66501a;
+  }
+
+  html.dark .hover\:border-\[\#C5CCD3\]:hover:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .hover\:border-\[\#B9C1CA\]:hover:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .hover\:border-\[\#9AA4AE\]:hover:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .hover\:border-\[\#9CA5AF\]:hover:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    border-color: #48535e;
+  }
+
+  html.dark .focus\:border-\[\#1E2D2A\]:focus:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    border-color: #6da393;
+  }
+
+  html.dark .focus\:bg-white:focus:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    background-color: #181c20;
+  }
+
+  html.dark .text-\[\#171A1D\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .hover\:text-\[\#171A1D\]:hover:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    color: #eef1f3;
+  }
+
+  html.dark .text-\[\#3D444B\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .text-\[\#4D555E\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .text-\[\#374151\]:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    color: #c4ccd4;
+  }
+
+  html.dark .text-\[\#5A626A\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .text-\[\#6B747D\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .text-\[\#9AA2AB\]:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    color: #96a0aa;
+  }
+
+  html.dark .text-\[\#1E2D2A\]:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    color: #9ac4b6;
+  }
+
+  html.dark .text-\[\#B91C1C\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .text-\[\#991B1B\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .text-\[\#7F1D1D\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .hover\:text-\[\#B91C1C\]:hover:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    color: #f8a3a7;
+  }
+
+  html.dark .text-\[\#854D0E\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .text-\[\#713F12\]:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .text-\[\#B45309\]:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    color: #f3d37a;
+  }
+
+  html.dark .border-black\/8:not(.card-canvas-isolated):not(.card-canvas-isolated *),
+  html.dark .border-black\/10:not(.card-canvas-isolated):not(.card-canvas-isolated *) {
+    border-color: rgba(255, 255, 255, 0.14);
   }
 }
 

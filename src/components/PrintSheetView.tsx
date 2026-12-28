@@ -1,7 +1,8 @@
 import React, {useState} from 'react';
-import {Cloud, Download, Printer} from 'lucide-react';
+import {Cloud, Download, FileDown, Printer} from 'lucide-react';
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {CARD_DIMENSIONS} from '../data/palettes';
+import {useLanguage} from '../i18n/LanguageContext';
 import type {
   CardDesignConfig,
   CardDimensionSpec,
@@ -25,6 +26,9 @@ interface PrintSheetViewProps {
   onExportBackSvg: () => void;
   onExportFrontPng: () => void;
   onExportBackPng: () => void;
+  onExportPdfSingle?: () => void;
+  onExportPdfMultiUp?: () => void;
+  isExportingPdf?: boolean;
   onOpenCloudSave: () => void;
   onPrint: () => void;
 }
@@ -45,10 +49,14 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
   onExportBackSvg,
   onExportFrontPng,
   onExportBackPng,
+  onExportPdfSingle,
+  onExportPdfMultiUp,
+  isExportingPdf = false,
   onOpenCloudSave,
   onPrint,
 }) => {
   const prefersReducedMotion = useReducedMotion();
+  const {t} = useLanguage();
   const [multiUpSide, setMultiUpSide] = useState<CardSide>('front');
   const pxW = Math.round((dimension.widthMm / 25.4) * 300);
   const pxH = Math.round((dimension.heightMm / 25.4) * 300);
@@ -59,10 +67,10 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#171A1D]">
-            Exact-Dimension Print & Download
+            {t.printTitle}
           </h1>
           <p className="mt-1.5 text-sm text-[#5A626A] max-w-2xl">
-            Print directly at true physical millimeter scale ({dimension.label}) on A4 cardstock or download 300 DPI PNG and vector SVG files for commercial offset printing.
+            {t.printSubtitle(dimension.label)}
           </p>
         </div>
 
@@ -73,7 +81,7 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-[#DCE0E5] bg-white text-xs font-medium text-[#171A1D] hover:bg-[#F5F7F8] transition-colors cursor-pointer whitespace-nowrap"
           >
             <Cloud className="w-4 h-4" aria-hidden="true" />
-            <span>Save to Cloud</span>
+            <span>{t.printSaveCloud}</span>
           </button>
           <button
             type="button"
@@ -81,7 +89,7 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#1E2D2A] text-xs font-medium text-white hover:bg-[#2B3F3B] transition-colors cursor-pointer whitespace-nowrap"
           >
             <Printer className="w-4 h-4" aria-hidden="true" />
-            <span>Print Sheet ({dimension.label})</span>
+            <span>{t.printSheetBtn(dimension.label)}</span>
           </button>
         </div>
       </div>
@@ -92,8 +100,8 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
           <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#EAECEF] border border-[#DDE1E6]">
             {(
               [
-                {id: 'pair', label: 'Front + Back Pair'},
-                {id: 'multi-up', label: `A4 Sheet (${multiUpCount}-Up)`},
+                {id: 'pair', label: t.printModePair},
+                {id: 'multi-up', label: t.printModeMultiUp(multiUpCount)},
               ] as const
             ).map((mode) => {
               const active = printMode === mode.id;
@@ -136,7 +144,7 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
                 : 'border-[#DCE0E5] text-[#5A626A]'
             }`}
           >
-            Crop & Cut Marks: {showCropMarks ? 'On' : 'Off'}
+            {showCropMarks ? t.printCropMarksOn : t.printCropMarksOff}
           </button>
         </div>
 
@@ -166,16 +174,16 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
             <div className="w-full flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#6B747D] tabular-nums">
               <span>
                 {printMode === 'pair'
-                  ? 'PAGE 1 · FRONT & BACK PAIR'
+                  ? t.printPagePair
                   : multiUpSide === 'front'
-                    ? `PAGE 1 OF 2 · ${multiUpCount}-UP FRONT SHEET`
-                    : `PAGE 2 OF 2 · ${multiUpCount}-UP BACK SHEET`}
+                    ? t.printPageMultiUpFront(multiUpCount)
+                    : t.printPageMultiUpBack(multiUpCount)}
               </span>
               <div className="flex items-center gap-3">
                 {printMode === 'multi-up' && (
                   <div
                     role="group"
-                    aria-label="Multi-up sheet preview side"
+                    aria-label={t.printMultiUpAria}
                     className="inline-flex items-center gap-1 p-0.5 rounded-md bg-[#EAECEF] border border-[#DDE1E6] font-sans"
                   >
                     {(['front', 'back'] as const).map((side) => {
@@ -192,13 +200,15 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
                               : 'text-[#5A626A] hover:text-[#171A1D]'
                           }`}
                         >
-                          {side === 'front' ? 'Fronts (P1)' : 'Backs (P2)'}
+                          {side === 'front'
+                            ? t.printMultiUpFrontsBtn
+                            : t.printMultiUpBacksBtn}
                         </button>
                       );
                     })}
                   </div>
                 )}
-                <span>TRIM: {dimension.label}</span>
+                <span>{t.printTrimLabel(dimension.label)}</span>
               </div>
             </div>
 
@@ -296,38 +306,68 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
         <div className="lg:col-span-4 bg-white border border-[#E2E6EA] rounded-2xl p-6 flex flex-col gap-5">
           <div>
             <h3 className="font-display text-sm font-semibold text-[#171A1D]">
-              Dimension & Print Specs
+              {t.printSpecsTitle}
             </h3>
             <p className="mt-1 text-xs text-[#5A626A]">{dimension.description}</p>
           </div>
 
           <dl className="grid grid-cols-2 gap-y-3 text-xs border-y border-[#ECEFF2] py-4">
-            <dt className="text-[#5A626A]">Standard</dt>
+            <dt className="text-[#5A626A]">{t.printSpecStandard}</dt>
             <dd className="text-right font-medium text-[#171A1D]">
               {dimension.region}
             </dd>
-            <dt className="text-[#5A626A]">Trim Size</dt>
+            <dt className="text-[#5A626A]">{t.printSpecTrimSize}</dt>
             <dd className="text-right font-mono tabular-nums text-[#171A1D]">
               {dimension.label}
             </dd>
-            <dt className="text-[#5A626A]">Bleed Allowance</dt>
+            <dt className="text-[#5A626A]">{t.printSpecBleed}</dt>
             <dd className="text-right font-mono tabular-nums text-[#171A1D]">
               {dimension.bleedMm} mm
             </dd>
-            <dt className="text-[#5A626A]">300 DPI Export</dt>
+            <dt className="text-[#5A626A]">{t.printSpecDpi}</dt>
             <dd className="text-right font-mono tabular-nums text-[#171A1D]">
               {pxW} × {pxH} px
             </dd>
           </dl>
 
           <div className="flex flex-col gap-2">
+            {onExportPdfSingle && (
+              <button
+                type="button"
+                disabled={isExportingPdf}
+                onClick={onExportPdfSingle}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-[#1E2D2A] text-xs font-medium text-white hover:bg-[#2B3F3B] disabled:opacity-60 transition-colors cursor-pointer"
+              >
+                <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  {isExportingPdf
+                    ? t.printExportingPdf
+                    : t.printDownloadPdfSingle}
+                </span>
+              </button>
+            )}
+            {onExportPdfMultiUp && (
+              <button
+                type="button"
+                disabled={isExportingPdf}
+                onClick={onExportPdfMultiUp}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-[#1E2D2A] bg-[#F4F7F6] text-xs font-semibold text-[#1E2D2A] hover:bg-[#E7EFEC] disabled:opacity-60 transition-colors cursor-pointer"
+              >
+                <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  {isExportingPdf
+                    ? t.printExportingPdf
+                    : t.printDownloadPdfMultiUp(multiUpCount)}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onExportFrontPng}
               className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-[#DCE0E5] bg-white text-xs font-medium text-[#171A1D] hover:bg-[#F5F7F8] cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Download Front PNG (300 DPI)</span>
+              <span>{t.printDownloadFrontPng}</span>
             </button>
             <button
               type="button"
@@ -335,7 +375,7 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
               className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-[#DCE0E5] bg-white text-xs font-medium text-[#171A1D] hover:bg-[#F5F7F8] cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Download Back PNG (300 DPI)</span>
+              <span>{t.printDownloadBackPng}</span>
             </button>
             <button
               type="button"
@@ -343,7 +383,7 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
               className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-[#DCE0E5] bg-white text-xs font-medium text-[#171A1D] hover:bg-[#F5F7F8] cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Download Front Vector SVG</span>
+              <span>{t.printDownloadFrontSvg}</span>
             </button>
             <button
               type="button"
@@ -351,7 +391,7 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
               className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-[#DCE0E5] bg-white text-xs font-medium text-[#171A1D] hover:bg-[#F5F7F8] cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Download Back Vector SVG</span>
+              <span>{t.printDownloadBackSvg}</span>
             </button>
           </div>
         </div>

@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
+import {useLanguage} from '../i18n/LanguageContext';
 import {
   buildCloudExportFiles,
   checkExistingDriveFiles,
@@ -47,33 +48,6 @@ function isSafeHttpsUrl(url?: string): url is string {
   return typeof url === 'string' && /^https:\/\//i.test(url.trim());
 }
 
-const BUNDLE_OPTIONS: {
-  id: CloudExportBundle;
-  label: string;
-  detail: string;
-}[] = [
-  {
-    id: 'complete',
-    label: 'Complete Card Pack',
-    detail: '300 DPI PNGs + Vector SVGs + vCard',
-  },
-  {
-    id: 'print-png',
-    label: '300 DPI Print PNGs',
-    detail: 'Front & Back raster files',
-  },
-  {
-    id: 'vector-svg',
-    label: 'Print Vector SVGs',
-    detail: 'Front & Back millimeter vectors',
-  },
-  {
-    id: 'vcard',
-    label: 'vCard Contact (.vcf)',
-    detail: 'Digital address book file',
-  },
-];
-
 /**
  * Modal allowing users to save their customized business card bundle directly to
  * Google Drive or iCloud / local synced cloud folders.
@@ -86,7 +60,19 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
   dimension,
 }) => {
   const prefersReducedMotion = useReducedMotion();
+  const {t} = useLanguage();
   const [bundle, setBundle] = useState<CloudExportBundle>('complete');
+
+  const bundleOptions: {
+    id: CloudExportBundle;
+    label: string;
+    detail: string;
+  }[] = [
+    {id: 'complete', label: t.cloudBundleComplete, detail: t.cloudBundleCompleteDesc},
+    {id: 'print-png', label: t.cloudBundlePng, detail: t.cloudBundlePngDesc},
+    {id: 'vector-svg', label: t.cloudBundleSvg, detail: t.cloudBundleSvgDesc},
+    {id: 'vcard', label: t.cloudBundleVCard, detail: t.cloudBundleVCardDesc},
+  ];
   const [driveConnected, setDriveConnected] = useState<boolean>(() =>
     isGoogleDriveConnected(),
   );
@@ -224,8 +210,8 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
       setSaveSuccess({
         providerLabel:
           outcome === 'shared'
-            ? 'System Cloud Share Sheet'
-            : 'Local / Synced Cloud Folder',
+            ? t.cloudProviderShare
+            : t.cloudProviderLocal,
         result: {
           files: files.map((f) => ({name: f.filename})),
         },
@@ -265,7 +251,7 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
             key="cloud-save-dialog"
             role="dialog"
             aria-modal="true"
-            aria-label="Save business card to cloud storage"
+            aria-label={t.cloudModalAria}
             initial={
               prefersReducedMotion
                 ? {opacity: 1}
@@ -292,7 +278,7 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
                 </div>
                 <div>
                   <h2 className="font-display text-base font-semibold text-[#171A1D]">
-                    Save to Cloud Storage
+                    {t.cloudModalTitle}
                   </h2>
                   <p className="text-xs text-[#5A626A]">
                     {config.data.fullName || config.title} · {dimension.label}
@@ -304,7 +290,7 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
                 type="button"
                 disabled={isBusy}
                 onClick={onClose}
-                aria-label="Close cloud storage dialog"
+                aria-label={t.closeLabel}
                 className="p-2 rounded-lg text-[#5A626A] hover:text-[#171A1D] hover:bg-[#F4F6F7] disabled:opacity-50 transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" aria-hidden="true" />
@@ -314,10 +300,10 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
             {/* Export Bundle Selector */}
             <div className="flex flex-col gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-[#5A626A]">
-                1. Export Package
+                {t.cloudStep1}
               </span>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {BUNDLE_OPTIONS.map((option) => {
+                {bundleOptions.map((option) => {
                   const selected = bundle === option.id;
                   return (
                     <button
@@ -381,11 +367,10 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
                   />
                   <div>
                     <p className="font-semibold">
-                      Replace existing files in Google Drive?
+                      {t.cloudOverwriteTitle}
                     </p>
                     <p className="mt-0.5 leading-relaxed">
-                      The following files already exist inside your{' '}
-                      <span className="font-medium">Card Atelier</span> folder:
+                      {t.cloudOverwriteDesc}
                     </p>
                     <ul className="mt-1.5 list-disc list-inside font-mono text-[11px]">
                       {Object.keys(pendingOverwrite.existingMap).map((name) => (
@@ -401,7 +386,7 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
                     onClick={() => setPendingOverwrite(null)}
                     className="px-3 py-1.5 rounded-lg border border-[#E5E7EB] bg-white text-xs font-medium text-[#374151] hover:bg-[#F9FAFB] cursor-pointer"
                   >
-                    Cancel
+                    {t.cancelBtn}
                   </button>
                   <button
                     type="button"
@@ -415,7 +400,7 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
                         aria-hidden="true"
                       />
                     )}
-                    <span>Replace Existing Files</span>
+                    <span>{t.cloudOverwriteBtn}</span>
                   </button>
                 </div>
               </div>
@@ -429,7 +414,7 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1E2D2A]">
                     <Check className="w-4 h-4" aria-hidden="true" />
-                    <span>Saved to {saveSuccess.providerLabel}</span>
+                    <span>{t.cloudSavedTo(saveSuccess.providerLabel)}</span>
                   </span>
                   {isSafeHttpsUrl(saveSuccess.result.folderUrl) && (
                     <a
@@ -438,7 +423,7 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-xs font-semibold text-[#1E2D2A] underline hover:text-[#2B3F3B]"
                     >
-                      <span>Open Folder</span>
+                      <span>{t.cloudOpenFolder}</span>
                       <ExternalLink className="w-3 h-3" aria-hidden="true" />
                     </a>
                   )}
@@ -457,7 +442,7 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 font-sans font-medium text-[#1E2D2A] underline shrink-0"
                         >
-                          <span>View</span>
+                          <span>{t.cloudViewFile}</span>
                           <ExternalLink className="w-3 h-3" aria-hidden="true" />
                         </a>
                       )}
@@ -470,7 +455,7 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
             {/* Cloud Storage Destinations */}
             <div className="flex flex-col gap-2.5">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-[#5A626A]">
-                2. Destination
+                {t.cloudStep2}
               </span>
 
               {/* Google Drive */}
@@ -504,11 +489,11 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
                             : 'bg-white border-[#E2E6EA] text-[#5A626A]'
                         }`}
                       >
-                        {driveConnected ? 'Connected' : 'Ready'}
+                        {driveConnected ? t.cloudDriveConnected : t.cloudDriveReady}
                       </span>
                     </div>
                     <p className="text-[11px] text-[#5A626A] truncate">
-                      Uploads to your &ldquo;Card Atelier&rdquo; folder (session-only access)
+                      {t.cloudDriveHint}
                     </p>
                   </div>
                 </div>
@@ -520,7 +505,7 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
                         type="button"
                         disabled={isBusy}
                         onClick={handleDisconnectGoogleDrive}
-                        aria-label="Disconnect Google Drive"
+                        aria-label={t.cloudDisconnectDrive}
                         className="p-2 rounded-lg border border-[#DCE0E5] bg-white text-[#5A626A] hover:text-[#171A1D] hover:bg-[#F5F7F8] disabled:opacity-50 transition-colors cursor-pointer"
                       >
                         <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
@@ -541,8 +526,8 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
                         )}
                         <span>
                           {activeAction === 'drive-save'
-                            ? 'Saving...'
-                            : 'Save to Drive'}
+                            ? t.saving
+                            : t.cloudSaveDrive}
                         </span>
                       </button>
                     </>
@@ -555,8 +540,8 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
                         className="px-3 py-2 rounded-lg border border-[#DCE0E5] bg-white text-xs font-medium text-[#171A1D] hover:bg-[#F5F7F8] disabled:opacity-50 transition-colors cursor-pointer"
                       >
                         {activeAction === 'drive-connect'
-                          ? 'Connecting...'
-                          : 'Connect'}
+                          ? t.cloudConnecting
+                          : t.cloudConnect}
                       </button>
                       <button
                         type="button"
@@ -572,7 +557,7 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
                         ) : (
                           <FolderUp className="w-3.5 h-3.5" aria-hidden="true" />
                         )}
-                        <span>Save to Drive</span>
+                        <span>{t.cloudSaveDrive}</span>
                       </button>
                     </>
                   )}
@@ -587,10 +572,10 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
                   </div>
                   <div className="min-w-0">
                     <span className="text-xs font-semibold text-[#171A1D]">
-                      iCloud Drive, Files &amp; Synced Cloud Folders
+                      {t.cloudLocalTitle}
                     </span>
                     <p className="text-[11px] text-[#5A626A] truncate">
-                      Opens native OS share sheet or exports bundle to synced folders
+                      {t.cloudLocalHint}
                     </p>
                   </div>
                 </div>
@@ -609,7 +594,7 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
                   ) : (
                     <FolderUp className="w-3.5 h-3.5" aria-hidden="true" />
                   )}
-                  <span>Save / Share Bundle</span>
+                  <span>{t.cloudSaveShareBundle}</span>
                 </button>
               </div>
             </div>

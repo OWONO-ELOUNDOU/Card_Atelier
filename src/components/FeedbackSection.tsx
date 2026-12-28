@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
+import {useLanguage} from '../i18n/LanguageContext';
 import {
   deleteUserFeedback,
   fetchUserFeedback,
@@ -75,6 +76,7 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
   onOpenAccount,
 }) => {
   const prefersReducedMotion = useReducedMotion();
+  const {t} = useLanguage();
 
   const initialFullName = profile?.displayName || user.displayName || '';
   const initialEmail = profile?.email || user.email || '';
@@ -159,7 +161,7 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
     if (!user.emailVerified) {
       setNotification({
         type: 'error',
-        text: 'Please verify your email address in Account settings before submitting feedback.',
+        text: t.fbErrVerifyFirst,
       });
       return;
     }
@@ -169,7 +171,7 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
       const waitSec = Math.ceil((SUBMIT_COOLDOWN_MS - elapsed) / 1000);
       setNotification({
         type: 'error',
-        text: `Please wait ${waitSec}s before submitting another comment.`,
+        text: t.fbErrWait(waitSec),
       });
       return;
     }
@@ -180,20 +182,20 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
     const cleanMessage = sanitizeText(message.trim(), 1000).trim();
 
     if (!cleanName) {
-      setNotification({type: 'error', text: 'Please enter your full name.'});
+      setNotification({type: 'error', text: t.fbErrName});
       return;
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       setNotification({
         type: 'error',
-        text: 'Please enter a valid email address.',
+        text: t.fbErrEmail,
       });
       return;
     }
     if (cleanMessage.length < 5) {
       setNotification({
         type: 'error',
-        text: 'Please write a comment of at least 5 characters.',
+        text: t.fbErrMessageLen,
       });
       return;
     }
@@ -211,7 +213,7 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
       setLastSubmittedAt(Date.now());
       setNotification({
         type: 'success',
-        text: 'Feedback submitted and saved to your account.',
+        text: t.fbSubmittedToast,
       });
     } catch (err) {
       setNotification({
@@ -281,7 +283,7 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
             <button
               type="button"
               onClick={() => setNotification(null)}
-              aria-label="Dismiss notification"
+              aria-label={t.dismiss}
               className="p-0.5 rounded-md opacity-70 hover:opacity-100 transition-opacity cursor-pointer shrink-0"
             >
               <X className="w-3.5 h-3.5" aria-hidden="true" />
@@ -304,18 +306,18 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
                   id="feedback-heading"
                   className="font-display text-lg font-semibold tracking-tight text-[#171A1D] [text-wrap:balance]"
                 >
-                  Feedback &amp; Comments
+                  {t.fbTitle}
                 </h2>
               </div>
               <p className="text-xs text-[#5A626A] leading-relaxed">
-                Share product feedback, layout requests, or issues. Submissions are securely saved with your contact details.
+                {t.fbDesc}
               </p>
             </div>
 
             {!user.emailVerified && (
               <div className="rounded-xl border border-[#FDE68A] bg-[#FEFCE8] px-3.5 py-2.5 text-xs text-[#854D0E] flex flex-wrap items-center justify-between gap-3">
                 <span>
-                  Verify your email address to submit feedback to the cloud database.
+                  {t.fbVerifyBanner}
                 </span>
                 {onOpenAccount && (
                   <button
@@ -323,7 +325,7 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
                     onClick={onOpenAccount}
                     className="font-semibold underline cursor-pointer shrink-0 whitespace-nowrap"
                   >
-                    Open Account
+                    {t.fbOpenAccount}
                   </button>
                 )}
               </div>
@@ -346,7 +348,7 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <label className="flex flex-col gap-1.5">
                   <span className="text-[11px] font-medium text-[#4D555E]">
-                    Full Name
+                    {t.acctFullName}
                   </span>
                   <div className="relative">
                     <UserIcon
@@ -362,7 +364,7 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
                         dirtyFieldsRef.current.fullName = true;
                         setFullName(sanitizeText(e.target.value, 80));
                       }}
-                      placeholder="Hermann Owono"
+                      placeholder={t.acctFullName}
                       className="w-full rounded-lg border border-[#DCE0E5] bg-[#FAFBFD] pl-9 pr-3 py-2 text-xs text-[#171A1D] placeholder:text-[#9AA2AB] focus:border-[#1E2D2A] focus:bg-white focus:outline-none transition-colors"
                     />
                   </div>
@@ -370,7 +372,7 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
 
                 <label className="flex flex-col gap-1.5">
                   <span className="text-[11px] font-medium text-[#4D555E]">
-                    Email Address
+                    {t.acctEmailAddress}
                   </span>
                   <div className="relative">
                     <Mail
@@ -395,7 +397,7 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
 
               <label className="flex flex-col gap-1.5">
                 <span className="text-[11px] font-medium text-[#4D555E]">
-                  Company / Business Name
+                  {t.fbCompanyLabel}
                 </span>
                 <div className="relative">
                   <Building2
@@ -410,7 +412,7 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
                       dirtyFieldsRef.current.companyName = true;
                       setCompanyName(sanitizeText(e.target.value, 80));
                     }}
-                    placeholder="Studio or business name (optional)"
+                    placeholder={t.fbCompanyPlaceholder}
                     className="w-full rounded-lg border border-[#DCE0E5] bg-[#FAFBFD] pl-9 pr-3 py-2 text-xs text-[#171A1D] placeholder:text-[#9AA2AB] focus:border-[#1E2D2A] focus:bg-white focus:outline-none transition-colors"
                   />
                 </div>
@@ -419,7 +421,7 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
               <label className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-medium text-[#4D555E]">
-                    Comment / Message
+                    {t.fbMessageLabel}
                   </span>
                   <span className="font-mono text-[10px] text-[#6B747D] tabular-nums">
                     {message.length}/1000
@@ -431,7 +433,7 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
                   maxLength={1000}
                   value={message}
                   onChange={(e) => setMessage(sanitizeText(e.target.value, 1000))}
-                  placeholder="Write your feedback or comment..."
+                  placeholder={t.fbMessagePlaceholder}
                   className="w-full rounded-lg border border-[#DCE0E5] bg-[#FAFBFD] px-3 py-2.5 text-xs text-[#171A1D] placeholder:text-[#9AA2AB] focus:border-[#1E2D2A] focus:bg-white focus:outline-none transition-colors resize-y min-h-[96px]"
                 />
               </label>
@@ -474,7 +476,7 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
                   className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#1E2D2A] text-xs font-medium text-white hover:bg-[#2B3F3B] transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
                 >
                   <Send className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{isSubmitting ? 'Submitting...' : 'Submit Feedback'}</span>
+                  <span>{isSubmitting ? t.fbSubmitting : t.fbSubmitBtn}</span>
                 </button>
               </div>
             </form>
@@ -484,10 +486,10 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
           <div className="lg:col-span-5 border-t lg:border-t-0 lg:border-l border-[#ECEFF2] bg-[#FAFBFD] p-6 sm:p-8 flex flex-col gap-4">
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-display text-sm font-semibold text-[#171A1D]">
-                Your Submitted Comments
+                {t.fbHistoryTitle}
               </h3>
               <span className="font-mono text-[11px] text-[#5A626A] tabular-nums">
-                {comments.length} {comments.length === 1 ? 'entry' : 'entries'}
+                {t.fbEntriesCount(comments.length)}
               </span>
             </div>
 
@@ -512,12 +514,12 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
                   onClick={() => void loadFeedbackHistory()}
                   className="self-start font-semibold underline cursor-pointer whitespace-nowrap"
                 >
-                  Retry Loading
+                  {t.fbRetryLoading}
                 </button>
               </div>
             ) : comments.length === 0 ? (
               <div className="py-8 text-xs text-[#5A626A] leading-relaxed border-t border-[#ECEFF2]">
-                No comments submitted yet. Use the form to send your first piece of feedback.
+                {t.fbEmpty}
               </div>
             ) : (
               <div className="max-h-[380px] overflow-y-auto pr-1 divide-y divide-[#ECEFF2]">
@@ -549,7 +551,7 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
                             type="button"
                             onClick={() => void handleDeleteComment(item.id)}
                             disabled={deletingId === item.id}
-                            aria-label="Delete submitted comment"
+                            aria-label={t.fbDeleteAria}
                             className="p-1 rounded-md text-[#6B747D] hover:text-[#B91C1C] transition-colors cursor-pointer disabled:opacity-50"
                           >
                             <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />

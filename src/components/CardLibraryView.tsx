@@ -1,14 +1,17 @@
 import React, {useState} from 'react';
-import {Cloud, Copy, Plus, Search, Trash2, Upload} from 'lucide-react';
+import {Cloud, Copy, Link2, Plus, Search, Trash2, Upload} from 'lucide-react';
 import type {User} from 'firebase/auth';
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {CARD_DIMENSIONS, CURATED_PALETTES, STARTER_PRESETS} from '../data/palettes';
+import {useLanguage} from '../i18n/LanguageContext';
 import type {CardDesignConfig, ColorPalette} from '../types/card';
 import {BusinessCardFront} from './BusinessCardFront';
+import {ConfirmDialog} from './ConfirmDialog';
 
 interface CardLibraryViewProps {
   cards: CardDesignConfig[];
   activeCardId: string;
+  publicShareMap: Record<string, string>;
   user: User | null;
   isSyncing: boolean;
   onSelectCard: (id: string) => void;
@@ -33,11 +36,12 @@ function resolveCardPalette(card: CardDesignConfig): ColorPalette {
 
 /**
  * Cloud and local card management view displaying all created and redesigned cards
- * with origin filters, search, duplication, deletion, and template starters.
+ * with origin filters, search, duplication, confirmed deletion, live-link badges, and templates.
  */
 export const CardLibraryView: React.FC<CardLibraryViewProps> = ({
   cards,
   activeCardId,
+  publicShareMap,
   user,
   isSyncing,
   onSelectCard,
@@ -49,8 +53,10 @@ export const CardLibraryView: React.FC<CardLibraryViewProps> = ({
   onOpenAccount,
 }) => {
   const prefersReducedMotion = useReducedMotion();
+  const {t} = useLanguage();
   const [query, setQuery] = useState('');
   const [originFilter, setOriginFilter] = useState<OriginFilter>('all');
+  const [pendingDeleteCard, setPendingDeleteCard] = useState<CardDesignConfig | null>(null);
 
   const normalizedQuery = query.trim().toLowerCase();
   const filteredCards = cards.filter((card) => {
@@ -82,19 +88,19 @@ export const CardLibraryView: React.FC<CardLibraryViewProps> = ({
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#171A1D]">
-            Card Management
+            {t.libraryTitle}
           </h1>
           <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs sm:text-sm text-[#5A626A]">
-            <span>{cards.length} Total</span>
+            <span>{t.libraryTotal(cards.length)}</span>
             <span aria-hidden="true">·</span>
-            <span>{createdCount} Created</span>
+            <span>{t.libraryCreated(createdCount)}</span>
             <span aria-hidden="true">·</span>
-            <span>{redesignedCount} Redesigned</span>
+            <span>{t.libraryRedesigned(redesignedCount)}</span>
             <span aria-hidden="true">·</span>
             {user?.emailVerified ? (
               <span className="inline-flex items-center gap-1.5 text-[#1E2D2A] font-medium">
                 <Cloud className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{isSyncing ? 'Syncing to cloud...' : 'Synced to your account'}</span>
+                <span>{isSyncing ? t.librarySyncing : t.librarySynced}</span>
               </span>
             ) : (
               <button
@@ -102,7 +108,7 @@ export const CardLibraryView: React.FC<CardLibraryViewProps> = ({
                 onClick={onOpenAccount}
                 className="font-medium text-[#1E2D2A] hover:underline cursor-pointer"
               >
-                Sign in to sync across devices
+                {t.librarySignInSync}
               </button>
             )}
           </div>
@@ -118,8 +124,8 @@ export const CardLibraryView: React.FC<CardLibraryViewProps> = ({
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search cards..."
-              aria-label="Search saved cards"
+              placeholder={t.librarySearchPlaceholder}
+              aria-label={t.librarySearchPlaceholder}
               className="pl-8 pr-3 py-2 rounded-lg border border-[#DCE0E5] bg-white text-xs text-[#171A1D] focus:border-[#1E2D2A] focus:outline-none w-44"
             />
           </div>
@@ -130,7 +136,7 @@ export const CardLibraryView: React.FC<CardLibraryViewProps> = ({
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#DCE0E5] bg-white text-xs font-medium text-[#171A1D] hover:bg-[#F5F7F8] transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Redesign Upload</span>
+            <span>{t.libraryRedesignUpload}</span>
           </button>
 
           <button
@@ -139,7 +145,7 @@ export const CardLibraryView: React.FC<CardLibraryViewProps> = ({
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1E2D2A] text-xs font-medium text-white hover:bg-[#2B3F3B] transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>New Card</span>
+            <span>{t.libraryNewCard}</span>
           </button>
         </div>
       </div>
@@ -153,9 +159,9 @@ export const CardLibraryView: React.FC<CardLibraryViewProps> = ({
         >
           {(
             [
-              {id: 'all', label: `All (${cards.length})`},
-              {id: 'created', label: `Created (${createdCount})`},
-              {id: 'redesigned', label: `Redesigned (${redesignedCount})`},
+              {id: 'all', label: t.libraryFilterAll(cards.length)},
+              {id: 'created', label: t.libraryFilterCreated(createdCount)},
+              {id: 'redesigned', label: t.libraryFilterRedesigned(redesignedCount)},
             ] as const
           ).map((item) => {
             const active = originFilter === item.id;
@@ -193,12 +199,12 @@ export const CardLibraryView: React.FC<CardLibraryViewProps> = ({
       {filteredCards.length === 0 ? (
         <div className="bg-white border border-[#E2E6EA] rounded-2xl p-10 text-center flex flex-col items-center gap-3">
           <p className="font-display text-sm font-semibold text-[#171A1D]">
-            No matching cards in this view
+            {t.libraryEmptyTitle}
           </p>
           <p className="text-xs text-[#5A626A]">
             {originFilter === 'redesigned'
-              ? 'Upload an existing card to redesign it and save it here.'
-              : 'Adjust your search filter or create a new business card.'}
+              ? t.libraryEmptyRedesigned
+              : t.libraryEmptyDefault}
           </p>
           <button
             type="button"
@@ -214,8 +220,8 @@ export const CardLibraryView: React.FC<CardLibraryViewProps> = ({
             className="px-4 py-2 rounded-lg bg-[#1E2D2A] text-xs font-medium text-white cursor-pointer"
           >
             {originFilter === 'redesigned'
-              ? 'Upload Card to Redesign'
-              : 'Create New Card'}
+              ? t.libraryEmptyBtnRedesigned
+              : t.libraryEmptyBtnDefault}
           </button>
         </div>
       ) : (
@@ -227,6 +233,7 @@ export const CardLibraryView: React.FC<CardLibraryViewProps> = ({
                 CARD_DIMENSIONS.find((d) => d.id === card.dimensionId) ??
                 CARD_DIMENSIONS[0];
               const isActive = card.id === activeCardId;
+              const isPublished = Boolean(publicShareMap[card.id]);
               const originLabel =
                 card.sourceType === 'redesigned' ? 'Redesigned' : 'Created';
 
@@ -253,52 +260,60 @@ export const CardLibraryView: React.FC<CardLibraryViewProps> = ({
                     isActive ? 'border-[#1E2D2A]' : 'border-[#E2E6EA]'
                   }`}
                 >
-                <button
-                  type="button"
-                  onClick={() => onSelectCard(card.id)}
-                  className="text-left rounded-xl overflow-hidden border border-black/8 shadow-xs cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E2D2A]"
-                >
-                  <BusinessCardFront
-                    config={card}
-                    palette={palette}
-                    dimension={dim}
-                  />
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectCard(card.id)}
+                    className="text-left rounded-xl overflow-hidden border border-black/8 shadow-xs cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E2D2A]"
+                  >
+                    <BusinessCardFront
+                      config={card}
+                      palette={palette}
+                      dimension={dim}
+                    />
+                  </button>
 
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="font-display text-sm font-semibold text-[#171A1D] truncate">
-                      {card.data.fullName || 'Untitled Card'}
-                    </p>
-                    <p className="text-xs text-[#5A626A] truncate">
-                      {card.data.companyName || 'Company'} · {originLabel} · {dim.label}
-                    </p>
-                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <p className="font-display text-sm font-semibold text-[#171A1D] truncate">
+                          {card.data.fullName || 'Untitled Card'}
+                        </p>
+                        {isPublished && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#EEF4F1] border border-[#C6D8D1] text-[10px] font-medium text-[#1E2D2A] shrink-0">
+                            <Link2 className="w-2.5 h-2.5" aria-hidden="true" />
+                            <span>{t.librarySharedBadge}</span>
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-[#5A626A] truncate">
+                        {card.data.companyName || 'Company'} · {originLabel} · {dim.label}
+                      </p>
+                    </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onDuplicateCard(card.id)}
-                      title="Duplicate card"
-                      aria-label={`Duplicate ${card.data.fullName}`}
-                      className="p-2 rounded-lg text-[#5A626A] hover:bg-[#F4F6F7] hover:text-[#171A1D] transition-colors cursor-pointer"
-                    >
-                      <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                    {cards.length > 1 && (
+                    <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
-                        onClick={() => onDeleteCard(card.id)}
-                        title="Delete card"
-                        aria-label={`Delete ${card.data.fullName}`}
-                        className="p-2 rounded-lg text-[#5A626A] hover:bg-[#FEF2F2] hover:text-[#B91C1C] transition-colors cursor-pointer"
+                        onClick={() => onDuplicateCard(card.id)}
+                        title={t.libraryDuplicate}
+                        aria-label={`${t.libraryDuplicate}: ${card.data.fullName}`}
+                        className="p-2 rounded-lg text-[#5A626A] hover:bg-[#F4F6F7] hover:text-[#171A1D] transition-colors cursor-pointer"
                       >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
-                    )}
+                      {cards.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setPendingDeleteCard(card)}
+                          title={t.libraryDelete}
+                          aria-label={`${t.libraryDelete}: ${card.data.fullName}`}
+                          className="p-2 rounded-lg text-[#5A626A] hover:bg-[#FEF2F2] hover:text-[#B91C1C] transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              </motion.div>
+                </motion.div>
               );
             })}
           </AnimatePresence>
@@ -309,10 +324,10 @@ export const CardLibraryView: React.FC<CardLibraryViewProps> = ({
       <div className="pt-8 border-t border-[#E2E6EA] flex flex-col gap-5">
         <div>
           <h2 className="font-display text-lg font-semibold text-[#171A1D]">
-            Starter Templates
+            {t.libraryStarterTitle}
           </h2>
           <p className="mt-1 text-xs text-[#5A626A]">
-            Add a curated layout preset to your account and customize every detail.
+            {t.libraryStarterSubtitle}
           </p>
         </div>
 
@@ -350,7 +365,7 @@ export const CardLibraryView: React.FC<CardLibraryViewProps> = ({
                     onClick={() => onLoadTemplate(preset)}
                     className="px-2.5 py-1.5 rounded-lg border border-[#DCE0E5] text-xs font-medium text-[#171A1D] hover:bg-[#F5F7F8] transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
-                    Use Template
+                    {t.libraryUseTemplate}
                   </button>
                 </div>
               </motion.div>
@@ -358,6 +373,25 @@ export const CardLibraryView: React.FC<CardLibraryViewProps> = ({
           })}
         </div>
       </div>
+
+      {/* Delete Confirmation Dialog */}
+      <ConfirmDialog
+        isOpen={Boolean(pendingDeleteCard)}
+        title={t.confirmDeleteTitle}
+        description={t.confirmDeleteDesc(
+          pendingDeleteCard?.data.fullName || pendingDeleteCard?.title || 'Card',
+        )}
+        confirmLabel={t.confirmDeleteBtn}
+        cancelLabel={t.cancelBtn}
+        destructive
+        onCancel={() => setPendingDeleteCard(null)}
+        onConfirm={() => {
+          if (pendingDeleteCard) {
+            onDeleteCard(pendingDeleteCard.id);
+          }
+          setPendingDeleteCard(null);
+        }}
+      />
     </section>
   );
 };

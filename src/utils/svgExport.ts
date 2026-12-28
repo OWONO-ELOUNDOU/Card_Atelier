@@ -6,6 +6,11 @@ import type {
   ColorPalette,
 } from '../types/card';
 import {
+  getAvatarCornerRadiusRatio,
+  normalizeAvatarStyle,
+  resolveAvatarBorderColor,
+} from './avatarStyle';
+import {
   escapeXml,
   isSafeRasterDataUrl,
   sanitizeHexColor,
@@ -51,6 +56,80 @@ function renderSvgLogoBlock(
   return `<g transform="translate(${x}, ${y}) scale(${scale.toFixed(3)})">
     ${getEmblemPaths(config.emblemId, escapeXml(primary), escapeXml(secondary))}
   </g>`;
+}
+
+function renderSvgAvatarBlock(
+  config: CardDesignConfig,
+  palette: ColorPalette,
+  x: number,
+  y: number,
+  size: number,
+  clipId: string,
+): {defs: string; markup: string} | null {
+  if (!isSafeRasterDataUrl(config.customAvatarDataUrl)) {
+    return null;
+  }
+
+  const style = normalizeAvatarStyle(config.avatarStyle);
+  const borderColor = escapeXml(resolveAvatarBorderColor(style.borderColorMode, palette));
+  const gapColor = escapeXml(sanitizeHexColor(palette.gradientStart, '#FCFDFC'));
+  const ratio = getAvatarCornerRadiusRatio(style.shape);
+  const isCircle = style.shape === 'circle';
+  const strokeW = style.borderWidth === 1 ? 2.4 : style.borderWidth === 2 ? 4 : 5.8;
+
+  let imageInset = 0;
+  if (style.borderStyle === 'solid') {
+    imageInset = strokeW * 0.55;
+  } else if (style.borderStyle === 'ring') {
+    imageInset = strokeW + 4.5;
+  } else if (style.borderStyle === 'double') {
+    imageInset = strokeW * 2 + 3.2;
+  }
+
+  const imgSize = 100 - imageInset * 2;
+  const clipShape = isCircle
+    ? `<circle cx="50" cy="50" r="${(imgSize / 2).toFixed(2)}"/>`
+    : `<rect x="${imageInset.toFixed(2)}" y="${imageInset.toFixed(2)}" width="${imgSize.toFixed(2)}" height="${imgSize.toFixed(2)}" rx="${(imgSize * ratio).toFixed(2)}"/>`;
+
+  let frame = '';
+  if (style.borderStyle === 'solid') {
+    const half = strokeW / 2;
+    const rectSize = 100 - strokeW;
+    frame = isCircle
+      ? `<circle cx="50" cy="50" r="${(rectSize / 2).toFixed(2)}" fill="none" stroke="${borderColor}" stroke-width="${strokeW}"/>`
+      : `<rect x="${half.toFixed(2)}" y="${half.toFixed(2)}" width="${rectSize.toFixed(2)}" height="${rectSize.toFixed(2)}" rx="${(rectSize * ratio).toFixed(2)}" fill="none" stroke="${borderColor}" stroke-width="${strokeW}"/>`;
+  } else if (style.borderStyle === 'ring') {
+    const half = strokeW / 2;
+    const outerSize = 100 - strokeW;
+    const gapHalf = strokeW + 2.2;
+    const gapSize = 100 - gapHalf * 2;
+    frame = isCircle
+      ? `<circle cx="50" cy="50" r="${(gapSize / 2).toFixed(2)}" fill="none" stroke="${gapColor}" stroke-width="4.4"/>
+         <circle cx="50" cy="50" r="${(outerSize / 2).toFixed(2)}" fill="none" stroke="${borderColor}" stroke-width="${strokeW}"/>`
+      : `<rect x="${gapHalf.toFixed(2)}" y="${gapHalf.toFixed(2)}" width="${gapSize.toFixed(2)}" height="${gapSize.toFixed(2)}" rx="${(gapSize * ratio).toFixed(2)}" fill="none" stroke="${gapColor}" stroke-width="4.4"/>
+         <rect x="${half.toFixed(2)}" y="${half.toFixed(2)}" width="${outerSize.toFixed(2)}" height="${outerSize.toFixed(2)}" rx="${(outerSize * ratio).toFixed(2)}" fill="none" stroke="${borderColor}" stroke-width="${strokeW}"/>`;
+  } else if (style.borderStyle === 'double') {
+    const outerStroke = strokeW * 0.62;
+    const innerStroke = strokeW * 0.55;
+    const outerHalf = outerStroke / 2;
+    const outerSize = 100 - outerStroke;
+    const innerInset = outerStroke + 3.8 + innerStroke / 2;
+    const innerSize = 100 - innerInset * 2;
+    frame = isCircle
+      ? `<circle cx="50" cy="50" r="${(outerSize / 2).toFixed(2)}" fill="none" stroke="${borderColor}" stroke-width="${outerStroke.toFixed(2)}"/>
+         <circle cx="50" cy="50" r="${(innerSize / 2).toFixed(2)}" fill="none" stroke="${borderColor}" stroke-width="${innerStroke.toFixed(2)}" stroke-opacity="0.82"/>`
+      : `<rect x="${outerHalf.toFixed(2)}" y="${outerHalf.toFixed(2)}" width="${outerSize.toFixed(2)}" height="${outerSize.toFixed(2)}" rx="${(outerSize * ratio).toFixed(2)}" fill="none" stroke="${borderColor}" stroke-width="${outerStroke.toFixed(2)}"/>
+         <rect x="${innerInset.toFixed(2)}" y="${innerInset.toFixed(2)}" width="${innerSize.toFixed(2)}" height="${innerSize.toFixed(2)}" rx="${(innerSize * ratio).toFixed(2)}" fill="none" stroke="${borderColor}" stroke-width="${innerStroke.toFixed(2)}" stroke-opacity="0.82"/>`;
+  }
+
+  const scale = size / 100;
+  return {
+    defs: `<clipPath id="${escapeXml(clipId)}">${clipShape}</clipPath>`,
+    markup: `<g transform="translate(${x}, ${y}) scale(${scale.toFixed(4)})">
+      <image href="${config.customAvatarDataUrl}" x="${imageInset.toFixed(2)}" y="${imageInset.toFixed(2)}" width="${imgSize.toFixed(2)}" height="${imgSize.toFixed(2)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${escapeXml(clipId)})"/>
+      ${frame}
+    </g>`,
+  };
 }
 
 /**
@@ -135,9 +214,20 @@ export function generateFrontCardSvg(
   const contactCap = isSquare ? 26 : 34;
 
   let bodyMarkup = '';
+  let extraDefs = '';
 
   if (config.layoutId === 'centered-editorial') {
     const cx = Math.round(W / 2);
+    const avatarSize = isSquare ? 94 : 96;
+    const avatarBlock = renderSvgAvatarBlock(
+      config,
+      palette,
+      Math.round(cx - avatarSize / 2),
+      padY + 78,
+      avatarSize,
+      'frontAvatarClip',
+    );
+    if (avatarBlock) extraDefs += avatarBlock.defs;
     const companyText = truncateText(rawCompanyName, companyCap);
     const nameText = truncateText(rawFullName, nameCap);
     const roleCombined = truncateText(
@@ -160,12 +250,15 @@ export function generateFrontCardSvg(
     const roleSize = fitFontSize(roleCombined, isSquare ? 15 : 18, innerW);
     const line1Size = fitFontSize(contactLine1, isSquare ? 13 : 16, innerW, 0.52);
     const line2Size = fitFontSize(contactLine2, isSquare ? 12.5 : 15, innerW, 0.52);
+    const nameY = avatarBlock ? Math.round(H * 0.55) : Math.round(H * 0.5);
+    const roleY = avatarBlock ? Math.round(H * 0.63) : Math.round(H * 0.58);
 
     bodyMarkup = `
       ${renderSvgLogoBlock(config, cx - 18, padY, 36, safePrimary, safeSecondary)}
       <text x="${cx}" y="${padY + 58}" text-anchor="middle" fill="${safePrimary}" font-family="${displayFont}" font-size="${companySize}" font-weight="600">${escapeXml(companyText)}</text>
-      <text x="${cx}" y="${Math.round(H * 0.50)}" text-anchor="middle" fill="${safePrimary}" font-family="${displayFont}" font-size="${nameSize}" font-weight="600" letter-spacing="-0.6">${escapeXml(nameText)}</text>
-      <text x="${cx}" y="${Math.round(H * 0.58)}" text-anchor="middle" fill="${safeSecondary}" font-family="${bodyFont}" font-size="${roleSize}" font-weight="500">${escapeXml(roleCombined)}</text>
+      ${avatarBlock ? avatarBlock.markup : ''}
+      <text x="${cx}" y="${nameY}" text-anchor="middle" fill="${safePrimary}" font-family="${displayFont}" font-size="${nameSize}" font-weight="600" letter-spacing="-0.6">${escapeXml(nameText)}</text>
+      <text x="${cx}" y="${roleY}" text-anchor="middle" fill="${safeSecondary}" font-family="${bodyFont}" font-size="${roleSize}" font-weight="500">${escapeXml(roleCombined)}</text>
       <line x1="${padX}" y1="${Math.round(H * 0.71)}" x2="${W - padX}" y2="${Math.round(H * 0.71)}" stroke="${safeBorder}" stroke-width="1.4"/>
       <text x="${cx}" y="${Math.round(H * 0.81)}" text-anchor="middle" fill="${safePrimary}" font-family="${bodyFont}" font-size="${line1Size}">${escapeXml(contactLine1)}</text>
       <text x="${cx}" y="${Math.round(H * 0.89)}" text-anchor="middle" fill="${safeMuted}" font-family="${bodyFont}" font-size="${line2Size}">${escapeXml(contactLine2)}</text>
@@ -174,6 +267,16 @@ export function generateFrontCardSvg(
     const splitX = Math.round(W * 0.48);
     const leftMaxW = splitX - padX - 20;
     const rightMaxW = W - padX - (splitX + 24);
+    const avatarSize = isSquare ? 88 : 96;
+    const avatarBlock = renderSvgAvatarBlock(
+      config,
+      palette,
+      padX,
+      Math.round(H * 0.35),
+      avatarSize,
+      'frontAvatarClip',
+    );
+    if (avatarBlock) extraDefs += avatarBlock.defs;
     const companyText = truncateText(rawCompanyName, isSquare ? 16 : 22);
     const nameText = truncateText(rawFullName, isSquare ? 20 : 28);
     const primaryRoleText = truncateText(rawPrimaryRole, isSquare ? 22 : 30);
@@ -186,6 +289,7 @@ export function generateFrontCardSvg(
     bodyMarkup = `
       ${renderSvgLogoBlock(config, padX, padY, 34, safePrimary, safeSecondary)}
       <text x="${padX + 46}" y="${padY + 23}" fill="${safePrimary}" font-family="${displayFont}" font-size="${fitFontSize(companyText, 20, leftMaxW - 46)}" font-weight="600">${escapeXml(companyText)}</text>
+      ${avatarBlock ? avatarBlock.markup : ''}
       <text x="${padX}" y="${Math.round(H * 0.64)}" fill="${safePrimary}" font-family="${displayFont}" font-size="${fitFontSize(nameText, isSquare ? 26 : 32, leftMaxW)}" font-weight="600" letter-spacing="-0.6">${escapeXml(nameText)}</text>
       <text x="${padX}" y="${Math.round(H * 0.73)}" fill="${safeSecondary}" font-family="${bodyFont}" font-size="${fitFontSize(primaryRoleText, isSquare ? 15 : 18, leftMaxW)}" font-weight="500">${escapeXml(primaryRoleText)}</text>
       <text x="${padX}" y="${Math.round(H * 0.81)}" fill="${safeMuted}" font-family="${bodyFont}" font-size="${fitFontSize(secondaryRoleText, isSquare ? 14 : 16, leftMaxW)}">${escapeXml(secondaryRoleText)}</text>
@@ -196,7 +300,18 @@ export function generateFrontCardSvg(
       <text x="${splitX + 24}" y="${Math.round(H * 0.79)}" fill="${safeMuted}" font-family="${bodyFont}" font-size="${fitFontSize(websiteText, isSquare ? 13 : 16, rightMaxW, 0.52)}">${escapeXml(websiteText)}</text>
     `;
   } else if (config.layoutId === 'architectural') {
-    const leftMaxW = Math.round(innerW * 0.52);
+    const avatarSize = isSquare ? 94 : 104;
+    const avatarBlock = renderSvgAvatarBlock(
+      config,
+      palette,
+      padX,
+      Math.round(H * 0.625),
+      avatarSize,
+      'frontAvatarClip',
+    );
+    if (avatarBlock) extraDefs += avatarBlock.defs;
+    const leftTextX = avatarBlock ? padX + avatarSize + 20 : padX;
+    const leftMaxW = Math.round(innerW * 0.52) - (avatarBlock ? avatarSize + 20 : 0);
     const rightMaxW = Math.round(innerW * 0.45);
     const companyText = truncateText(rawCompanyName, companyCap);
     const taglineText = truncateText(rawTagline, isSquare ? 32 : 48);
@@ -213,9 +328,10 @@ export function generateFrontCardSvg(
       <text x="${padX + 48}" y="${padY + 21}" fill="${safePrimary}" font-family="${displayFont}" font-size="${fitFontSize(companyText, 22, innerW - 48)}" font-weight="600">${escapeXml(companyText)}</text>
       <text x="${padX + 48}" y="${padY + 41}" fill="${safeMuted}" font-family="${bodyFont}" font-size="${fitFontSize(taglineText, 13, innerW - 48, 0.5)}">${escapeXml(taglineText)}</text>
       <line x1="${padX}" y1="${Math.round(H * 0.56)}" x2="${W - padX}" y2="${Math.round(H * 0.56)}" stroke="${safeBorder}" stroke-width="1.4"/>
-      <text x="${padX}" y="${Math.round(H * 0.69)}" fill="${safePrimary}" font-family="${displayFont}" font-size="${fitFontSize(nameText, isSquare ? 26 : 32, leftMaxW)}" font-weight="600" letter-spacing="-0.6">${escapeXml(nameText)}</text>
-      <text x="${padX}" y="${Math.round(H * 0.78)}" fill="${safeSecondary}" font-family="${bodyFont}" font-size="${fitFontSize(primaryRoleText, isSquare ? 15 : 18, leftMaxW)}" font-weight="500">${escapeXml(primaryRoleText)}</text>
-      <text x="${padX}" y="${Math.round(H * 0.86)}" fill="${safeMuted}" font-family="${bodyFont}" font-size="${fitFontSize(secondaryRoleText, isSquare ? 14 : 16, leftMaxW)}">${escapeXml(secondaryRoleText)}</text>
+      ${avatarBlock ? avatarBlock.markup : ''}
+      <text x="${leftTextX}" y="${Math.round(H * 0.69)}" fill="${safePrimary}" font-family="${displayFont}" font-size="${fitFontSize(nameText, isSquare ? 26 : 32, leftMaxW)}" font-weight="600" letter-spacing="-0.6">${escapeXml(nameText)}</text>
+      <text x="${leftTextX}" y="${Math.round(H * 0.78)}" fill="${safeSecondary}" font-family="${bodyFont}" font-size="${fitFontSize(primaryRoleText, isSquare ? 15 : 18, leftMaxW)}" font-weight="500">${escapeXml(primaryRoleText)}</text>
+      <text x="${leftTextX}" y="${Math.round(H * 0.86)}" fill="${safeMuted}" font-family="${bodyFont}" font-size="${fitFontSize(secondaryRoleText, isSquare ? 14 : 16, leftMaxW)}">${escapeXml(secondaryRoleText)}</text>
       <text x="${W - padX}" y="${Math.round(H * 0.67)}" text-anchor="end" fill="${safePrimary}" font-family="JetBrains Mono, monospace" font-size="${fitFontSize(phoneText, isSquare ? 12 : 15, rightMaxW, 0.6)}">${escapeXml(phoneText)}</text>
       <text x="${W - padX}" y="${Math.round(H * 0.75)}" text-anchor="end" fill="${safePrimary}" font-family="${bodyFont}" font-size="${fitFontSize(emailText, isSquare ? 12.5 : 15.5, rightMaxW, 0.52)}">${escapeXml(emailText)}</text>
       <text x="${W - padX}" y="${Math.round(H * 0.83)}" text-anchor="end" fill="${safeMuted}" font-family="${bodyFont}" font-size="${fitFontSize(locationText, isSquare ? 12.5 : 15, rightMaxW, 0.52)}">${escapeXml(locationText)}</text>
@@ -224,7 +340,18 @@ export function generateFrontCardSvg(
   } else {
     const col2X = Math.round(W * 0.52);
     const contactY = Math.round(H * 0.68);
-    const identityMaxW = Math.round(innerW * 0.56);
+    const avatarSize = isSquare ? 96 : 108;
+    const avatarBlock = renderSvgAvatarBlock(
+      config,
+      palette,
+      padX,
+      padY,
+      avatarSize,
+      'frontAvatarClip',
+    );
+    if (avatarBlock) extraDefs += avatarBlock.defs;
+    const identityX = avatarBlock ? padX + avatarSize + 22 : padX;
+    const identityMaxW = Math.round(innerW * 0.56) - (avatarBlock ? avatarSize + 22 : 0);
     const companyMaxW = Math.round(innerW * 0.36);
     const contactMaxW = Math.round(W * 0.44 - padX - 24);
     const nameText = truncateText(rawFullName, isSquare ? 22 : 30);
@@ -238,9 +365,10 @@ export function generateFrontCardSvg(
     const websiteText = truncateText(rawWebsite, contactCap);
 
     bodyMarkup = `
-      <text x="${padX}" y="${padY + 34}" fill="${safePrimary}" font-family="${displayFont}" font-size="${fitFontSize(nameText, isSquare ? 27 : 34, identityMaxW)}" font-weight="600" letter-spacing="-0.8">${escapeXml(nameText)}</text>
-      <text x="${padX}" y="${padY + 68}" fill="${safeSecondary}" font-family="${bodyFont}" font-size="${fitFontSize(primaryRoleText, isSquare ? 15.5 : 19, identityMaxW)}" font-weight="500">${escapeXml(primaryRoleText)}</text>
-      <text x="${padX}" y="${padY + 94}" fill="${safeMuted}" font-family="${bodyFont}" font-size="${fitFontSize(secondaryRoleText, isSquare ? 14.5 : 18, identityMaxW)}">${escapeXml(secondaryRoleText)}</text>
+      ${avatarBlock ? avatarBlock.markup : ''}
+      <text x="${identityX}" y="${padY + 34}" fill="${safePrimary}" font-family="${displayFont}" font-size="${fitFontSize(nameText, isSquare ? 27 : 34, identityMaxW)}" font-weight="600" letter-spacing="-0.8">${escapeXml(nameText)}</text>
+      <text x="${identityX}" y="${padY + 68}" fill="${safeSecondary}" font-family="${bodyFont}" font-size="${fitFontSize(primaryRoleText, isSquare ? 15.5 : 19, identityMaxW)}" font-weight="500">${escapeXml(primaryRoleText)}</text>
+      <text x="${identityX}" y="${padY + 94}" fill="${safeMuted}" font-family="${bodyFont}" font-size="${fitFontSize(secondaryRoleText, isSquare ? 14.5 : 18, identityMaxW)}">${escapeXml(secondaryRoleText)}</text>
       ${renderSvgLogoBlock(config, W - padX - 34, padY, 34, safePrimary, safeSecondary)}
       <text x="${W - padX - 46}" y="${padY + 21}" text-anchor="end" fill="${safePrimary}" font-family="${displayFont}" font-size="${fitFontSize(companyText, isSquare ? 17 : 22, companyMaxW)}" font-weight="600">${escapeXml(companyText)}</text>
       <text x="${W - padX - 46}" y="${padY + 42}" text-anchor="end" fill="${safeMuted}" font-family="${bodyFont}" font-size="${fitFontSize(taglineText, isSquare ? 11 : 13, companyMaxW, 0.5)}">${escapeXml(taglineText)}</text>
@@ -269,7 +397,7 @@ export function generateFrontCardSvg(
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg width="${dimension.widthMm}mm" height="${dimension.heightMm}mm" viewBox="0 0 ${W} ${H}" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <defs>${bgDef}</defs>
+  <defs>${bgDef}${extraDefs}</defs>
   <rect width="${W}" height="${H}" fill="url(#frontBg)"/>
   <circle cx="${W - 40}" cy="40" r="165" fill="${safeSecondary}" fill-opacity="0.06"/>
   ${bodyMarkup}

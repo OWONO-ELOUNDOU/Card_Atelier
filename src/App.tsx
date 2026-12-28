@@ -10,7 +10,15 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import {Cloud, Printer, User as UserIcon} from 'lucide-react';
+import {
+  Cloud,
+  Globe,
+  Link2,
+  Printer,
+  Redo2,
+  Undo2,
+  User as UserIcon,
+} from 'lucide-react';
 import {onAuthStateChanged, type User} from 'firebase/auth';
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {AccountModal} from './components/AccountModal';
@@ -25,32 +33,50 @@ import {InteractiveCardStage} from './components/InteractiveCardStage';
 import {NfcWriteGuideModal} from './components/NfcWriteGuideModal';
 import {PrintSheetView} from './components/PrintSheetView';
 import {ProtectedRoute} from './components/ProtectedRoute';
+import {PublicCardView} from './components/PublicCardView';
+import {ShareCardModal} from './components/ShareCardModal';
+import {ThemeToggle} from './components/ThemeToggle';
+import {
+  ToastContainer,
+  type ToastItem,
+  type ToastTone,
+} from './components/ToastContainer';
 import {UploadRedesignView} from './components/UploadRedesignView';
 import {
   CARD_DIMENSIONS,
   CURATED_PALETTES,
   DEFAULT_CARD_DATA,
+  DEFAULT_NFC_CONFIG,
   STARTER_PRESETS,
 } from './data/palettes';
 import {auth} from './firebase';
+import {useLanguage} from './i18n/LanguageContext';
 import {
   clearUserLocalStorage,
+  deleteCardAvatarFromFirestore,
   deleteCardFromFirestore,
   deleteCardLogoFromFirestore,
   ensureUserProfile,
+  fetchUserCardAvatars,
   fetchUserCardLogos,
   fetchUserCards,
+  fetchUserPublicCardLinks,
   peekPendingBusinessName,
+  publishPublicCard,
   refreshCurrentUser,
   resolveUserDisplayName,
+  saveCardAvatarToFirestore,
   saveCardLogoToFirestore,
   saveCardToFirestore,
+  unpublishPublicCard,
 } from './services/firebaseService';
 import type {
   BusinessCardData,
   CardDesignConfig,
+  CardLinkShortcut,
   CardSide,
   ColorPalette,
+  FontPairingId,
   PrintSheetMode,
   StageViewMode,
   UploadedCardAnalysis,
@@ -58,13 +84,19 @@ import type {
   WorkspaceTab,
 } from './types/card';
 import {
+  downloadCardMultiUpPdf,
+  downloadCardPrintPdf,
+} from './utils/pdfExport';
+import {
   downloadCardBackPng,
   downloadCardFrontPng,
 } from './utils/pngExport';
 import {
   type AppRoute,
+  extractPublicCardId,
   isAuthRoute,
   isProtectedRoute,
+  isPublicCardRoute,
   parseAppRoute,
   type ProtectedAppRoute,
   ROUTE_LABELS,
@@ -87,7 +119,11 @@ function createCardId(): string {
 }
 
 function serializeForCloudSync(card: CardDesignConfig): string {
-  const {customLogoDataUrl: _ignoredLogo, ...cloudFields} = card;
+  const {
+    customLogoDataUrl: _ignoredLogo,
+    customAvatarDataUrl: _ignoredAvatar,
+    ...cloudFields
+  } = card;
   return JSON.stringify(cloudFields);
 }
 
@@ -259,8 +295,12 @@ function loadUserLibraryState(
   );
 }
 
+const MAX_HISTORY_STEPS = 30;
+const HISTORY_COALESCE_MS = 450;
+
 export default function App() {
   const prefersReducedMotion = useReducedMotion();
+  const {locale, toggleLocale, t} = useLanguage();
   const initialLibrary = useMemo(() => getDefaultLibraryState(), []);
 
   const [currentRoute, setCurrentRoute] = useState<AppRoute>(() =>
@@ -286,6 +326,9 @@ export default function App() {
   const [uploadedAnalysis, setUploadedAnalysis] =
     useState<UploadedCardAnalysis | null>(null);
   const [isExportingPng, setIsExportingPng] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [previewFontPairingId, setPreviewFontPairingId] =
+    useState<FontPairingId | null>(null);
 
   // Firebase Auth & Cloud Sync State
   const [authReady, setAuthReady] = useState(false);
@@ -295,6 +338,14 @@ export default function App() {
   const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
   const [isCloudSaveOpen, setIsCloudSaveOpen] = useState(false);
   const [isNfcGuideOpen, setIsNfcGuideOpen] = useState(false);
+  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [isPublishingShare, setIsPublishingShare] = useState(false);
+  const [publicShareMap, setPublicShareMap] = useState<Record<string, string>>({});
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [historyMeta, setHistoryMeta] = useState<{
+    canUndo: boolean;
+    canRedo: boolean;
+  }>({canUndo: false, canRedo: false});
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
   const [cloudBannerError, setCloudBannerError] = useState<string | null>(null);
 
@@ -303,6 +354,47 @@ export default function App() {
   const isDeletingAccountRef = useRef<boolean>(false);
   const lastSyncedSnapshotRef = useRef<Map<string, string>>(new Map());
   const lastSyncedLogoRef = useRef<Map<string, string>>(new Map());
+  const lastSyncedAvatarRef = useRef<Map<string, string>>(new Map());
+  const historyPastRef = useRef<Map<string, CardDesignConfig[]>>(new Map());
+  const historyFutureRef = useRef<Map<string, CardDesignConfig[]>>(new Map());
+  const lastHistoryPushAtRef = useRef<number>(0);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const notify = useCallback(
+    (
+      tone: ToastTone,
+      message: string,
+      options?: {actionLabel?: string; onAction?: () => void},
+    ) => {
+      const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      setToasts((prev) => [
+        ...prev.slice(-3),
+        {
+          id,
+          tone,
+          message,
+          actionLabel: options?.actionLabel,
+          onAction: options?.onAction,
+        },
+      ]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((item) => item.id !== id));
+      }, 4000);
+    },
+    [],
+  );
+
+  const syncHistoryMeta = useCallback((cardId: string) => {
+    const past = historyPastRef.current.get(cardId) ?? [];
+    const future = historyFutureRef.current.get(cardId) ?? [];
+    setHistoryMeta({
+      canUndo: past.length > 0,
+      canRedo: future.length > 0,
+    });
+  }, []);
 
   const handleBeforeAccountDelete = useCallback(() => {
     isDeletingAccountRef.current = true;
@@ -312,6 +404,7 @@ export default function App() {
     }
     lastSyncedSnapshotRef.current.clear();
     lastSyncedLogoRef.current.clear();
+    lastSyncedAvatarRef.current.clear();
     setCloudBannerError(null);
   }, []);
 
@@ -349,9 +442,10 @@ export default function App() {
   }, [currentUser, navigateTo]);
 
   // Route Protection Guard: redirect unauthenticated visitors to /signin
-  // and restore any requested principal route once authenticated.
+  // while keeping public shared digital card pages (/c/:shareId) openly accessible.
   useEffect(() => {
     if (!authReady) return;
+    if (isPublicCardRoute(currentRoute)) return;
     if (!currentUser && !isAuthRoute(currentRoute)) {
       if (isProtectedRoute(currentRoute) && window.location.pathname !== '/') {
         setIntendedRoute(currentRoute);
@@ -407,6 +501,19 @@ export default function App() {
     [cards, activeCardId],
   );
 
+  const stagePreviewConfig = useMemo(
+    () =>
+      previewFontPairingId
+        ? {...activeConfig, fontPairingId: previewFontPairingId}
+        : activeConfig,
+    [activeConfig, previewFontPairingId],
+  );
+
+  useEffect(() => {
+    setPreviewFontPairingId(null);
+    syncHistoryMeta(activeCardId);
+  }, [activeCardId, syncHistoryMeta]);
+
   const activePalette = useMemo(() => {
     if (activeConfig.useCustomPalette && activeConfig.customPalette) {
       return activeConfig.customPalette;
@@ -437,11 +544,18 @@ export default function App() {
     setIsSyncingCloud(true);
     setCloudBannerError(null);
     try {
-      const [profile, cloudCards, cloudLogos] = await Promise.all([
+      const [profile, cloudCards, cloudLogos, cloudAvatars, shareLinksMap] = await Promise.all([
         ensureUserProfile(user),
         fetchUserCards(user.uid),
         fetchUserCardLogos(user.uid).catch(() => new Map<string, string>()),
+        fetchUserCardAvatars(user.uid).catch(() => new Map<string, string>()),
+        fetchUserPublicCardLinks(user.uid).catch(() => new Map<string, string>()),
       ]);
+      const shareObj: Record<string, string> = {};
+      shareLinksMap.forEach((sId, cId) => {
+        shareObj[cId] = sId;
+      });
+      setPublicShareMap(shareObj);
       const resolvedName = resolveUserDisplayName(user, profile);
       const resolvedEmail = profile.email || user.email || '';
       const resolvedBusiness = profile.businessName || fallbackBusiness;
@@ -453,9 +567,13 @@ export default function App() {
       });
 
       const cachedLogoMap = new Map<string, string>();
+      const cachedAvatarMap = new Map<string, string>();
       cached.cards.forEach((cachedCard) => {
         if (cachedCard.customLogoDataUrl) {
           cachedLogoMap.set(cachedCard.id, cachedCard.customLogoDataUrl);
+        }
+        if (cachedCard.customAvatarDataUrl) {
+          cachedAvatarMap.set(cachedCard.id, cachedCard.customAvatarDataUrl);
         }
       });
 
@@ -469,6 +587,7 @@ export default function App() {
             card.data.location.trim() ||
             card.data.website.trim() ||
             card.customLogoDataUrl ||
+            card.customAvatarDataUrl ||
             card.useCustomPalette ||
             card.sourceType === 'redesigned' ||
             (card.linkShortcuts && card.linkShortcuts.length > 0),
@@ -479,6 +598,7 @@ export default function App() {
       if (cloudCards.length > 0) {
         const cardsToPersist: CardDesignConfig[] = [];
         const logosToPersist: Array<{cardId: string; dataUrl: string}> = [];
+        const avatarsToPersist: Array<{cardId: string; dataUrl: string}> = [];
         const cloudIdSet = new Set(cloudCards.map((c) => c.id));
 
         const mergedCloudCards = cloudCards.map((cloudCard) => {
@@ -488,21 +608,29 @@ export default function App() {
           if (!cloudLogo && localLogo && localLogo.length <= 90_000) {
             logosToPersist.push({cardId: cloudCard.id, dataUrl: localLogo});
           }
-          const withLogo = effectiveLogo
-            ? {...cloudCard, customLogoDataUrl: effectiveLogo}
-            : cloudCard;
-          if (shouldPersonalizeCard(withLogo, resolvedName, resolvedEmail)) {
+          const cloudAvatar = cloudAvatars.get(cloudCard.id);
+          const localAvatar = cachedAvatarMap.get(cloudCard.id);
+          const effectiveAvatar = cloudAvatar ?? localAvatar;
+          if (!cloudAvatar && localAvatar && localAvatar.length <= 90_000) {
+            avatarsToPersist.push({cardId: cloudCard.id, dataUrl: localAvatar});
+          }
+          const withMedia: CardDesignConfig = {
+            ...cloudCard,
+            ...(effectiveLogo ? {customLogoDataUrl: effectiveLogo} : {}),
+            ...(effectiveAvatar ? {customAvatarDataUrl: effectiveAvatar} : {}),
+          };
+          if (shouldPersonalizeCard(withMedia, resolvedName, resolvedEmail)) {
             const personalized = personalizeCard(
-              withLogo,
+              withMedia,
               resolvedName,
               resolvedEmail,
               resolvedBusiness,
-              {id: withLogo.id, ownerId: user.uid},
+              {id: withMedia.id, ownerId: user.uid},
             );
             cardsToPersist.push(personalized);
             return personalized;
           }
-          return withLogo;
+          return withMedia;
         });
 
         // Merge any locally created cards that have not yet been uploaded
@@ -514,6 +642,9 @@ export default function App() {
             if (owned.customLogoDataUrl && owned.customLogoDataUrl.length <= 90_000) {
               logosToPersist.push({cardId: owned.id, dataUrl: owned.customLogoDataUrl});
             }
+            if (owned.customAvatarDataUrl && owned.customAvatarDataUrl.length <= 90_000) {
+              avatarsToPersist.push({cardId: owned.id, dataUrl: owned.customAvatarDataUrl});
+            }
             return owned;
           });
 
@@ -521,9 +652,11 @@ export default function App() {
 
         lastSyncedSnapshotRef.current.clear();
         lastSyncedLogoRef.current.clear();
+        lastSyncedAvatarRef.current.clear();
         mergedCards.forEach((c) => {
           lastSyncedSnapshotRef.current.set(c.id, serializeForCloudSync(c));
           lastSyncedLogoRef.current.set(c.id, c.customLogoDataUrl ?? '');
+          lastSyncedAvatarRef.current.set(c.id, c.customAvatarDataUrl ?? '');
         });
         skipNextAutoSyncRef.current = true;
         setCards(mergedCards);
@@ -538,6 +671,13 @@ export default function App() {
           await Promise.allSettled(
             logosToPersist.map(({cardId, dataUrl}) =>
               saveCardLogoToFirestore(user.uid, cardId, dataUrl),
+            ),
+          );
+        }
+        if (avatarsToPersist.length > 0) {
+          await Promise.allSettled(
+            avatarsToPersist.map(({cardId, dataUrl}) =>
+              saveCardAvatarToFirestore(user.uid, cardId, dataUrl),
             ),
           );
         }
@@ -574,15 +714,32 @@ export default function App() {
         if (logoUploads.length > 0) {
           await Promise.allSettled(logoUploads);
         }
+        const avatarUploads = initialCards
+          .filter(
+            (card) =>
+              card.customAvatarDataUrl && card.customAvatarDataUrl.length <= 90_000,
+          )
+          .map((card) =>
+            saveCardAvatarToFirestore(
+              user.uid,
+              card.id,
+              card.customAvatarDataUrl as string,
+            ),
+          );
+        if (avatarUploads.length > 0) {
+          await Promise.allSettled(avatarUploads);
+        }
 
         lastSyncedSnapshotRef.current.clear();
         lastSyncedLogoRef.current.clear();
+        lastSyncedAvatarRef.current.clear();
         initialCards.forEach((card) => {
           lastSyncedSnapshotRef.current.set(
             card.id,
             serializeForCloudSync(card),
           );
           lastSyncedLogoRef.current.set(card.id, card.customLogoDataUrl ?? '');
+          lastSyncedAvatarRef.current.set(card.id, card.customAvatarDataUrl ?? '');
         });
         skipNextAutoSyncRef.current = true;
         setCards(initialCards);
@@ -624,11 +781,17 @@ export default function App() {
         isDeletingAccountRef.current = false;
         lastSyncedSnapshotRef.current.clear();
         lastSyncedLogoRef.current.clear();
+        lastSyncedAvatarRef.current.clear();
+        historyPastRef.current.clear();
+        historyFutureRef.current.clear();
+        setHistoryMeta({canUndo: false, canRedo: false});
+        setPublicShareMap({});
         clearUserLocalStorage();
         const defaults = getDefaultLibraryState();
         skipNextAutoSyncRef.current = true;
         setUserProfile(null);
         setIsAccountModalOpen(false);
+        setIsShareModalOpen(false);
         setCards(defaults.cards);
         setActiveCardId(defaults.activeCardId);
         setUploadedAnalysis(null);
@@ -876,16 +1039,157 @@ export default function App() {
     isEmailVerified,
   ]);
 
+  // Sync profile portrait changes separately into /cardAvatars/{cardId}
+  useEffect(() => {
+    if (
+      !authReady ||
+      !currentUser ||
+      !isEmailVerified ||
+      isDeletingAccountRef.current
+    ) {
+      return;
+    }
+
+    const cardId = activeConfig.id;
+    const nextAvatar = activeConfig.customAvatarDataUrl ?? '';
+    const prevSynced = lastSyncedAvatarRef.current.get(cardId);
+
+    if (prevSynced === undefined && !nextAvatar) {
+      return;
+    }
+    if (prevSynced === nextAvatar) {
+      return;
+    }
+
+    const uid = currentUser.uid;
+    let cancelled = false;
+
+    const syncAvatar = async () => {
+      try {
+        if (nextAvatar) {
+          if (nextAvatar.length > 90_000) return;
+          await saveCardAvatarToFirestore(uid, cardId, nextAvatar);
+        } else {
+          await deleteCardAvatarFromFirestore(cardId);
+        }
+        if (!cancelled) {
+          lastSyncedAvatarRef.current.set(cardId, nextAvatar);
+        }
+      } catch {
+        if (!cancelled && !isDeletingAccountRef.current) {
+          setCloudBannerError(
+            'Profile portrait could not sync to cloud storage. Local copy is preserved.',
+          );
+        }
+      }
+    };
+
+    void syncAvatar();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeConfig.id,
+    activeConfig.customAvatarDataUrl,
+    authReady,
+    currentUser,
+    isEmailVerified,
+  ]);
+
   const updateActiveCard = useCallback(
     (updater: (prev: CardDesignConfig) => CardDesignConfig) => {
+      const now = Date.now();
+      const shouldPushSnapshot =
+        now - lastHistoryPushAtRef.current >= HISTORY_COALESCE_MS;
+      lastHistoryPushAtRef.current = now;
+
       setCards((prevCards) =>
-        prevCards.map((card) =>
-          card.id === activeConfig.id ? updater(card) : card,
-        ),
+        prevCards.map((card) => {
+          if (card.id !== activeConfig.id) return card;
+          const next = updater(card);
+          if (next === card) return card;
+          if (shouldPushSnapshot) {
+            const past = historyPastRef.current.get(card.id) ?? [];
+            const nextPast = [...past.slice(-(MAX_HISTORY_STEPS - 1)), card];
+            historyPastRef.current.set(card.id, nextPast);
+            historyFutureRef.current.set(card.id, []);
+            window.queueMicrotask(() => syncHistoryMeta(card.id));
+          } else if ((historyFutureRef.current.get(card.id) ?? []).length > 0) {
+            historyFutureRef.current.set(card.id, []);
+            window.queueMicrotask(() => syncHistoryMeta(card.id));
+          }
+          return next;
+        }),
       );
     },
-    [activeConfig.id],
+    [activeConfig.id, syncHistoryMeta],
   );
+
+  const handleUndo = useCallback(() => {
+    const cardId = activeConfig.id;
+    const past = historyPastRef.current.get(cardId) ?? [];
+    if (past.length === 0) return;
+    const previous = past[past.length - 1];
+    historyPastRef.current.set(cardId, past.slice(0, -1));
+    const future = historyFutureRef.current.get(cardId) ?? [];
+    historyFutureRef.current.set(cardId, [
+      ...future.slice(-(MAX_HISTORY_STEPS - 1)),
+      activeConfig,
+    ]);
+    lastHistoryPushAtRef.current = 0;
+    setCards((prev) =>
+      prev.map((card) => (card.id === cardId ? previous : card)),
+    );
+    syncHistoryMeta(cardId);
+    notify('info', t.undoneToast);
+  }, [activeConfig, syncHistoryMeta, notify, t.undoneToast]);
+
+  const handleRedo = useCallback(() => {
+    const cardId = activeConfig.id;
+    const future = historyFutureRef.current.get(cardId) ?? [];
+    if (future.length === 0) return;
+    const next = future[future.length - 1];
+    historyFutureRef.current.set(cardId, future.slice(0, -1));
+    const past = historyPastRef.current.get(cardId) ?? [];
+    historyPastRef.current.set(cardId, [
+      ...past.slice(-(MAX_HISTORY_STEPS - 1)),
+      activeConfig,
+    ]);
+    lastHistoryPushAtRef.current = 0;
+    setCards((prev) =>
+      prev.map((card) => (card.id === cardId ? next : card)),
+    );
+    syncHistoryMeta(cardId);
+    notify('info', t.redoneToast);
+  }, [activeConfig, syncHistoryMeta, notify, t.redoneToast]);
+
+  // Global Undo/Redo keyboard shortcuts (skipped inside text inputs so native typing undo works)
+  useEffect(() => {
+    if (isPublicCardRoute(currentRoute) || !currentUser) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (key === 'z' && !event.shiftKey) {
+        event.preventDefault();
+        handleUndo();
+      } else if ((key === 'z' && event.shiftKey) || key === 'y') {
+        event.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [currentRoute, currentUser, handleUndo, handleRedo]);
 
   const persistCardImmediately = async (card: CardDesignConfig) => {
     if (!currentUser || !isEmailVerified || isDeletingAccountRef.current) {
@@ -904,6 +1208,16 @@ export default function App() {
         lastSyncedLogoRef.current.set(card.id, card.customLogoDataUrl);
       } else {
         lastSyncedLogoRef.current.set(card.id, '');
+      }
+      if (card.customAvatarDataUrl && card.customAvatarDataUrl.length <= 90_000) {
+        await saveCardAvatarToFirestore(
+          currentUser.uid,
+          card.id,
+          card.customAvatarDataUrl,
+        );
+        lastSyncedAvatarRef.current.set(card.id, card.customAvatarDataUrl);
+      } else {
+        lastSyncedAvatarRef.current.set(card.id, '');
       }
     } catch {
       setCloudBannerError('Could not save card to cloud.');
@@ -924,6 +1238,7 @@ export default function App() {
       `${slug}-front-${activeDimension.id}.svg`,
       'image/svg+xml',
     );
+    notify('success', t.exportStartedToast('Front SVG'));
   };
 
   const handleExportBackSvg = () => {
@@ -938,6 +1253,7 @@ export default function App() {
       `${slug}-back-${activeDimension.id}.svg`,
       'image/svg+xml',
     );
+    notify('success', t.exportStartedToast('Back SVG'));
   };
 
   const handleExportFrontPng = async () => {
@@ -950,6 +1266,7 @@ export default function App() {
         activeDimension,
         `${slug}-front-300dpi.png`,
       );
+      notify('success', t.exportStartedToast('Front 300 DPI PNG'));
     } finally {
       setIsExportingPng(false);
     }
@@ -965,8 +1282,47 @@ export default function App() {
         activeDimension,
         `${slug}-back-300dpi.png`,
       );
+      notify('success', t.exportStartedToast('Back 300 DPI PNG'));
     } finally {
       setIsExportingPng(false);
+    }
+  };
+
+  const handleExportPdfSingle = async () => {
+    setIsExportingPdf(true);
+    try {
+      const slug = sanitizeFilename(activeConfig.data.fullName);
+      await downloadCardPrintPdf(
+        activeConfig,
+        activePalette,
+        activeDimension,
+        `${slug}-${activeDimension.id}-print.pdf`,
+        {showCropMarks},
+      );
+      notify('success', t.exportStartedToast('Print PDF'));
+    } catch {
+      notify('error', t.shareErrorToast);
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
+  const handleExportPdfMultiUp = async () => {
+    setIsExportingPdf(true);
+    try {
+      const slug = sanitizeFilename(activeConfig.data.fullName);
+      await downloadCardMultiUpPdf(
+        activeConfig,
+        activePalette,
+        activeDimension,
+        `${slug}-a4-sheet.pdf`,
+        {showCropMarks},
+      );
+      notify('success', t.exportStartedToast('A4 Sheet PDF'));
+    } catch {
+      notify('error', t.shareErrorToast);
+    } finally {
+      setIsExportingPdf(false);
     }
   };
 
@@ -977,6 +1333,7 @@ export default function App() {
     );
     const slug = sanitizeFilename(activeConfig.data.fullName);
     downloadTextFile(vcard, `${slug}.vcf`, 'text/vcard;charset=utf-8');
+    notify('success', t.exportStartedToast('vCard (.vcf)'));
   };
 
   const handlePrint = () => {
@@ -1000,6 +1357,7 @@ export default function App() {
     setCards((prev) => [blank, ...prev]);
     setActiveCardId(newId);
     setWorkspaceTab('studio');
+    notify('success', t.cardCreatedToast);
     void persistCardImmediately(blank);
   };
 
@@ -1019,25 +1377,132 @@ export default function App() {
     };
     setCards((prev) => [cloned, ...prev]);
     setActiveCardId(copyId);
+    notify('success', t.cardDuplicatedToast);
     void persistCardImmediately(cloned);
   };
 
   const handleDeleteCard = async (id: string) => {
     if (cards.length <= 1) return;
+    const targetCard = cards.find((c) => c.id === id);
+    const targetName = targetCard?.data.fullName || targetCard?.title || 'Card';
+    const existingShareId = publicShareMap[id];
     const remaining = cards.filter((c) => c.id !== id);
     lastSyncedSnapshotRef.current.delete(id);
     lastSyncedLogoRef.current.delete(id);
+    lastSyncedAvatarRef.current.delete(id);
+    historyPastRef.current.delete(id);
+    historyFutureRef.current.delete(id);
     setCards(remaining);
+    if (existingShareId) {
+      setPublicShareMap((prev) => {
+        const next = {...prev};
+        delete next[id];
+        return next;
+      });
+    }
     if (activeCardId === id) {
       setActiveCardId(remaining[0].id);
     }
+    notify('success', t.cardDeletedToast(targetName));
     if (currentUser && isEmailVerified) {
       try {
         await deleteCardFromFirestore(id);
       } catch {
         setCloudBannerError('Failed to delete card from cloud.');
       }
+      if (existingShareId) {
+        try {
+          await unpublishPublicCard(existingShareId);
+        } catch {
+          // Best-effort cleanup of public link
+        }
+      }
     }
+  };
+
+  const handlePublishPublicCard = async (
+    desiredSlug?: string,
+  ): Promise<{
+    shareId?: string;
+    error?: 'SLUG_TAKEN' | 'SLUG_INVALID' | 'UNKNOWN';
+  }> => {
+    if (!currentUser || !isEmailVerified) {
+      notify('error', t.shareRequiresVerification);
+      return {error: 'UNKNOWN'};
+    }
+    setIsPublishingShare(true);
+    try {
+      const existing = publicShareMap[activeConfig.id];
+      const nextShareId = await publishPublicCard(
+        currentUser.uid,
+        activeConfig,
+        existing,
+        desiredSlug,
+      );
+      setPublicShareMap((prev) => ({
+        ...prev,
+        [activeConfig.id]: nextShareId,
+      }));
+      notify('success', existing ? t.shareUpdatedToast : t.sharePublishedToast);
+      return {shareId: nextShareId};
+    } catch (err) {
+      if (err instanceof Error && err.message === 'SLUG_TAKEN') {
+        return {error: 'SLUG_TAKEN'};
+      }
+      if (err instanceof Error && err.message === 'SLUG_INVALID') {
+        return {error: 'SLUG_INVALID'};
+      }
+      notify('error', t.shareErrorToast);
+      return {error: 'UNKNOWN'};
+    } finally {
+      setIsPublishingShare(false);
+    }
+  };
+
+  const handleUnpublishPublicCard = async () => {
+    const shareId = publicShareMap[activeConfig.id];
+    if (!shareId || !currentUser || !isEmailVerified) return;
+    setIsPublishingShare(true);
+    try {
+      await unpublishPublicCard(shareId);
+      setPublicShareMap((prev) => {
+        const next = {...prev};
+        delete next[activeConfig.id];
+        return next;
+      });
+      notify('info', t.shareUnpublishedToast);
+    } catch {
+      notify('error', t.shareErrorToast);
+    } finally {
+      setIsPublishingShare(false);
+    }
+  };
+
+  const handleUseShareUrlForQrAndNfc = (publicUrl: string) => {
+    const shortcutId = 'digital-card-link';
+    updateActiveCard((prev) => {
+      const currentShortcuts: CardLinkShortcut[] = prev.linkShortcuts ?? [];
+      const filtered = currentShortcuts.filter((s) => s.id !== shortcutId);
+      const nextShortcut: CardLinkShortcut = {
+        id: shortcutId,
+        label: 'Digital Card',
+        url: publicUrl.slice(0, 200),
+        kind: 'portfolio',
+      };
+      const nextShortcuts = [nextShortcut, ...filtered].slice(0, 4);
+      return {
+        ...prev,
+        updatedAt: new Date().toISOString(),
+        linkShortcuts: nextShortcuts,
+        nfcConfig: {
+          ...(prev.nfcConfig ?? DEFAULT_NFC_CONFIG),
+          enabled: true,
+          tapAction: 'shortcut',
+          primaryShortcutId: shortcutId,
+        },
+      };
+    });
+    notify('success', t.sharePublishedToast);
   };
 
   const handleLoadTemplate = (preset: CardDesignConfig) => {
@@ -1052,6 +1517,7 @@ export default function App() {
     setCards((prev) => [created, ...prev]);
     setActiveCardId(newId);
     setWorkspaceTab('studio');
+    notify('success', t.templateLoadedToast);
     void persistCardImmediately(created);
   };
 
@@ -1098,7 +1564,17 @@ export default function App() {
   const authMode = currentRoute === '/signup' ? 'signup' : 'signin';
   const multiUpCount = activeDimension.id === 'square-modern' ? 6 : 8;
   const resolvedAccountName = resolveUserDisplayName(currentUser, userProfile);
-  const accountButtonLabel = resolvedAccountName || 'Account';
+  const accountButtonLabel = resolvedAccountName || t.account;
+
+  const publicShareId = extractPublicCardId(currentRoute);
+  if (publicShareId) {
+    return (
+      <PublicCardView
+        shareId={publicShareId}
+        onOpenAtelier={() => navigateTo(currentUser ? '/studio' : '/signin')}
+      />
+    );
+  }
 
   return (
     <ProtectedRoute
@@ -1133,10 +1609,10 @@ export default function App() {
           >
             {(
               [
-                {id: 'studio', label: 'Design Studio'},
-                {id: 'redesign', label: 'Upload & Redesign'},
-                {id: 'library', label: 'Card Manager'},
-                {id: 'print', label: 'Print & Export'},
+                {id: 'studio', label: t.navStudio},
+                {id: 'redesign', label: t.navRedesign},
+                {id: 'library', label: t.navLibrary},
+                {id: 'print', label: t.navPrint},
               ] as const
             ).map((item) => {
               const isActive = workspaceTab === item.id;
@@ -1160,7 +1636,7 @@ export default function App() {
                           ? {duration: 0}
                           : {type: 'spring', stiffness: 420, damping: 34}
                       }
-                      className="absolute left-0 right-0 -bottom-px h-0.5 bg-[#1E2D2A] rounded-full"
+                      className="nav-active-indicator absolute left-0 right-0 -bottom-px h-0.5 bg-[#1E2D2A] rounded-full"
                     />
                   )}
                 </button>
@@ -1168,24 +1644,40 @@ export default function App() {
             })}
           </nav>
 
-          <button
-            type="button"
-            onClick={() => setIsAccountModalOpen(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1E2D2A] text-xs font-medium text-white hover:bg-[#2B3F3B] transition-colors whitespace-nowrap shrink-0 cursor-pointer max-w-[180px]"
-          >
-            <UserIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">{accountButtonLabel}</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <ThemeToggle />
+
+            <button
+              type="button"
+              onClick={toggleLocale}
+              aria-label={
+                locale === 'en' ? 'Passer en français' : 'Switch to English'
+              }
+              className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-[#DCE0E5] bg-white text-xs font-medium text-[#171A1D] hover:bg-[#F5F7F8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Globe className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{locale === 'en' ? 'FR' : 'EN'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsAccountModalOpen(true)}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1E2D2A] text-xs font-medium text-white hover:bg-[#2B3F3B] transition-colors whitespace-nowrap shrink-0 cursor-pointer max-w-[180px]"
+            >
+              <UserIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">{accountButtonLabel || t.account}</span>
+            </button>
+          </div>
         </div>
 
         {/* Mobile Compact Tab Bar */}
         <div className="md:hidden border-t border-[#E2E6EA] px-4 py-2 flex items-center gap-2 overflow-x-auto">
           {(
             [
-              {id: 'studio', label: 'Studio'},
-              {id: 'redesign', label: 'Redesign'},
-              {id: 'library', label: 'Cards'},
-              {id: 'print', label: 'Print'},
+              {id: 'studio', label: t.navStudioShort},
+              {id: 'redesign', label: t.navRedesignShort},
+              {id: 'library', label: t.navLibraryShort},
+              {id: 'print', label: t.navPrintShort},
             ] as const
           ).map((item) => (
             <button
@@ -1216,23 +1708,21 @@ export default function App() {
               transition={{duration: prefersReducedMotion ? 0 : 0.16}}
               className="mb-6 rounded-xl border border-[#FDE68A] bg-[#FEFCE8] px-4 py-3 text-xs text-[#854D0E] flex flex-wrap items-center justify-between gap-3"
             >
-              <span>
-                Your email address is not yet verified. Verify via your inbox link to enable cloud synchronization across devices.
-              </span>
+              <span>{t.verifyBanner}</span>
               <div className="flex items-center gap-3 shrink-0">
                 <button
                   type="button"
                   onClick={() => void refreshCurrentUser().then((u) => u && handleVerificationRefreshed(u))}
                   className="font-semibold text-[#713F12] underline cursor-pointer"
                 >
-                  Refresh Status
+                  {t.refreshStatus}
                 </button>
                 <button
                   type="button"
                   onClick={() => setIsAccountModalOpen(true)}
                   className="font-semibold text-[#713F12] underline cursor-pointer"
                 >
-                  Account Settings
+                  {t.accountSettings}
                 </button>
               </div>
             </motion.div>
@@ -1255,14 +1745,14 @@ export default function App() {
                   disabled={isSyncingCloud}
                   className="font-semibold underline cursor-pointer disabled:opacity-60"
                 >
-                  {isSyncingCloud ? 'Retrying...' : 'Retry Sync'}
+                  {isSyncingCloud ? t.retrying : t.retrySync}
                 </button>
                 <button
                   type="button"
                   onClick={() => setCloudBannerError(null)}
                   className="font-medium underline cursor-pointer"
                 >
-                  Dismiss
+                  {t.dismiss}
                 </button>
               </div>
             </motion.div>
@@ -1288,30 +1778,74 @@ export default function App() {
                       {activeConfig.data.fullName || resolvedAccountName || 'Business Card Studio'}
                     </h1>
                     <p className="mt-1 text-sm text-[#5A626A]">
-                      Create, customize, and export print-ready business cards with live vCard QR codes.
+                      {t.studioSubtitle}
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-3 text-xs text-[#5A626A]">
-                    <span>{activePalette.name}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#5A626A]">
+                    <span className="hidden sm:inline">{activePalette.name}</span>
+                    <span className="hidden sm:inline" aria-hidden="true">·</span>
+                    <span className="hidden sm:inline font-mono tabular-nums">
                       {activeDimension.label}
                     </span>
-                    <span aria-hidden="true">·</span>
+                    <span className="hidden sm:inline" aria-hidden="true">·</span>
                     {isEmailVerified && (
-                      <span className="inline-flex items-center gap-1 text-[#1E2D2A] font-medium">
+                      <span className="inline-flex items-center gap-1 text-[#1E2D2A] font-medium mr-1">
                         <Cloud className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>{isSyncingCloud ? 'Saving...' : 'Saved to cloud'}</span>
+                        <span>{isSyncingCloud ? t.saving : t.savedToCloud}</span>
                       </span>
                     )}
+
+                    <div
+                      role="group"
+                      aria-label={`${t.undo} / ${t.redo}`}
+                      className="inline-flex items-center rounded-lg border border-[#DCE0E5] bg-white overflow-hidden"
+                    >
+                      <button
+                        type="button"
+                        onClick={handleUndo}
+                        disabled={!historyMeta.canUndo}
+                        title={t.undoTooltip}
+                        aria-label={t.undo}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 font-medium text-[#171A1D] hover:bg-[#F5F7F8] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                      >
+                        <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span className="hidden xl:inline">{t.undo}</span>
+                      </button>
+                      <span className="w-px h-4 bg-[#E2E6EA]" aria-hidden="true" />
+                      <button
+                        type="button"
+                        onClick={handleRedo}
+                        disabled={!historyMeta.canRedo}
+                        title={t.redoTooltip}
+                        aria-label={t.redo}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 font-medium text-[#171A1D] hover:bg-[#F5F7F8] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                      >
+                        <Redo2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span className="hidden xl:inline">{t.redo}</span>
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setIsShareModalOpen(true)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-medium transition-colors cursor-pointer ${
+                        publicShareMap[activeConfig.id]
+                          ? 'border-[#1E2D2A] bg-[#EEF4F1] text-[#1E2D2A]'
+                          : 'border-[#DCE0E5] bg-white text-[#171A1D] hover:bg-[#F5F7F8]'
+                      }`}
+                    >
+                      <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{t.shareLink}</span>
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => setIsCloudSaveOpen(true)}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCE0E5] bg-white font-medium text-[#171A1D] hover:bg-[#F5F7F8] transition-colors cursor-pointer"
                     >
                       <Cloud className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Cloud Save</span>
+                      <span>{t.cloudSave}</span>
                     </button>
                     <button
                       type="button"
@@ -1319,7 +1853,7 @@ export default function App() {
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCE0E5] bg-white font-medium text-[#171A1D] hover:bg-[#F5F7F8] transition-colors cursor-pointer"
                     >
                       <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Print</span>
+                      <span>{t.print}</span>
                     </button>
                   </div>
                 </div>
@@ -1327,7 +1861,7 @@ export default function App() {
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
                   <div className="lg:col-span-7 xl:col-span-8">
                     <InteractiveCardStage
-                      config={activeConfig}
+                      config={stagePreviewConfig}
                       palette={activePalette}
                       dimension={activeDimension}
                       activeSide={activeSide}
@@ -1350,11 +1884,15 @@ export default function App() {
                       onExportBackSvg={handleExportBackSvg}
                       onExportFrontPng={handleExportFrontPng}
                       onExportBackPng={handleExportBackPng}
+                      onExportPdfSingle={() => void handleExportPdfSingle()}
+                      onExportPdfMultiUp={() => void handleExportPdfMultiUp()}
+                      isExportingPdf={isExportingPdf}
                       onDownloadVCard={handleDownloadVCard}
                       onOpenCloudSave={() => setIsCloudSaveOpen(true)}
                       onOpenNfcGuide={() => setIsNfcGuideOpen(true)}
                       onOpenPrintTab={() => setWorkspaceTab('print')}
                       onResetCurrent={handleResetCurrent}
+                      onPreviewFontPairing={setPreviewFontPairingId}
                       isExportingPng={isExportingPng}
                     />
                   </div>
@@ -1372,6 +1910,7 @@ export default function App() {
                 onApplyPalette={handleApplyRedesignedPalette}
                 onUpdateData={handleUpdateDataFromUpload}
                 onOpenStudio={() => setWorkspaceTab('studio')}
+                onNotify={notify}
               />
             )}
 
@@ -1379,6 +1918,7 @@ export default function App() {
               <CardLibraryView
                 cards={cards}
                 activeCardId={activeConfig.id}
+                publicShareMap={publicShareMap}
                 user={currentUser}
                 isSyncing={isSyncingCloud}
                 onSelectCard={(id) => {
@@ -1410,6 +1950,9 @@ export default function App() {
                 onExportBackSvg={handleExportBackSvg}
                 onExportFrontPng={handleExportFrontPng}
                 onExportBackPng={handleExportBackPng}
+                onExportPdfSingle={() => void handleExportPdfSingle()}
+                onExportPdfMultiUp={() => void handleExportPdfMultiUp()}
+                isExportingPdf={isExportingPdf}
                 onOpenCloudSave={() => setIsCloudSaveOpen(true)}
                 onPrint={handlePrint}
               />
@@ -1430,8 +1973,7 @@ export default function App() {
       <footer className="no-print border-t border-[#E2E6EA] mt-4">
         <div className="max-w-[1340px] mx-auto px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#5A626A]">
           <span>
-            Card Atelier · {cards.length} Saved{' '}
-            {cards.length === 1 ? 'Card' : 'Cards'} · {activeDimension.label}
+            Card Atelier · {t.savedCardsCount(cards.length)} · {activeDimension.label}
           </span>
           <div className="flex flex-wrap items-center gap-4">
             <button
@@ -1445,28 +1987,28 @@ export default function App() {
               }
               className="hover:text-[#171A1D] transition-colors cursor-pointer"
             >
-              Feedback
+              {t.footerFeedback}
             </button>
             <button
               type="button"
               onClick={handleExportFrontPng}
               className="hover:text-[#171A1D] transition-colors cursor-pointer"
             >
-              Front 300 DPI PNG
+              {t.footerFrontPng}
             </button>
             <button
               type="button"
               onClick={handleExportFrontSvg}
               className="hover:text-[#171A1D] transition-colors cursor-pointer"
             >
-              Front Vector SVG
+              {t.footerFrontSvg}
             </button>
             <button
               type="button"
               onClick={handleDownloadVCard}
               className="hover:text-[#171A1D] transition-colors cursor-pointer"
             >
-              Export vCard
+              {t.footerExportVCard}
             </button>
           </div>
         </div>
@@ -1515,6 +2057,27 @@ export default function App() {
         isOpen={isNfcGuideOpen}
         onClose={() => setIsNfcGuideOpen(false)}
         config={activeConfig}
+      />
+
+      {/* Public Shareable Digital Card Link Modal */}
+      <ShareCardModal
+        isOpen={isShareModalOpen}
+        onClose={() => setIsShareModalOpen(false)}
+        config={activeConfig}
+        shareId={publicShareMap[activeConfig.id]}
+        isEmailVerified={isEmailVerified}
+        isPublishing={isPublishingShare}
+        onPublish={handlePublishPublicCard}
+        onUnpublish={handleUnpublishPublicCard}
+        onUseShareUrlForQrAndNfc={handleUseShareUrlForQrAndNfc}
+        onCopied={() => notify('success', t.shareLinkCopiedToast)}
+      />
+
+      {/* Non-blocking Toast Notifications */}
+      <ToastContainer
+        toasts={toasts}
+        onDismiss={dismissToast}
+        dismissLabel={t.dismiss}
       />
 
       {/* Exact Physical Millimeter Print Sheet (Rendered Only During window.print) */}

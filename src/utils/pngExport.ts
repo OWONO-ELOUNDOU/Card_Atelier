@@ -7,6 +7,11 @@ import type {
   ColorPalette,
 } from '../types/card';
 import {
+  getAvatarCornerRadiusRatio,
+  normalizeAvatarStyle,
+  resolveAvatarBorderColor,
+} from './avatarStyle';
+import {
   isSafeRasterDataUrl,
   sanitizeHexColor,
   sanitizeWebsiteUrl,
@@ -189,6 +194,120 @@ async function drawLogoOrEmblem(
   drawVectorEmblem(ctx, config.emblemId, x, y, size, primary, secondary);
 }
 
+function traceAvatarShape(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  ratio: number,
+): void {
+  ctx.beginPath();
+  if (ratio >= 0.49) {
+    ctx.arc(x + size / 2, y + size / 2, size / 2, 0, Math.PI * 2);
+  } else {
+    ctx.roundRect(x, y, size, size, size * ratio);
+  }
+}
+
+async function drawCardAvatar(
+  ctx: CanvasRenderingContext2D,
+  config: CardDesignConfig,
+  palette: ColorPalette,
+  x: number,
+  y: number,
+  size: number,
+): Promise<boolean> {
+  if (!isSafeRasterDataUrl(config.customAvatarDataUrl)) {
+    return false;
+  }
+
+  let img: HTMLImageElement;
+  try {
+    img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error('Avatar decode failed'));
+      image.src = config.customAvatarDataUrl as string;
+    });
+  } catch {
+    return false;
+  }
+
+  const style = normalizeAvatarStyle(config.avatarStyle);
+  const borderColor = resolveAvatarBorderColor(style.borderColorMode, palette);
+  const gapColor = sanitizeHexColor(palette.gradientStart, '#FCFDFC');
+  const ratio = getAvatarCornerRadiusRatio(style.shape);
+  const strokeW = style.borderWidth === 1 ? 2.4 : style.borderWidth === 2 ? 4 : 5.8;
+
+  let imageInset = 0;
+  if (style.borderStyle === 'solid') {
+    imageInset = strokeW * 0.55;
+  } else if (style.borderStyle === 'ring') {
+    imageInset = strokeW + 4.5;
+  } else if (style.borderStyle === 'double') {
+    imageInset = strokeW * 2 + 3.2;
+  }
+
+  const imgSize = 100 - imageInset * 2;
+  const scale = size / 100;
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+
+  // Clip and draw image with cover fit matching preserveAspectRatio="xMidYMid slice"
+  ctx.save();
+  traceAvatarShape(ctx, imageInset, imageInset, imgSize, ratio);
+  ctx.clip();
+  const natW = img.naturalWidth || 1;
+  const natH = img.naturalHeight || 1;
+  const side = Math.min(natW, natH);
+  const srcX = (natW - side) / 2;
+  const srcY = (natH - side) / 2;
+  ctx.drawImage(img, srcX, srcY, side, side, imageInset, imageInset, imgSize, imgSize);
+  ctx.restore();
+
+  if (style.borderStyle === 'solid') {
+    const half = strokeW / 2;
+    traceAvatarShape(ctx, half, half, 100 - strokeW, ratio);
+    ctx.strokeStyle = borderColor;
+    ctx.lineWidth = strokeW;
+    ctx.stroke();
+  } else if (style.borderStyle === 'ring') {
+    const gapHalf = strokeW + 2.2;
+    traceAvatarShape(ctx, gapHalf, gapHalf, 100 - gapHalf * 2, ratio);
+    ctx.strokeStyle = gapColor;
+    ctx.lineWidth = 4.4;
+    ctx.stroke();
+
+    const half = strokeW / 2;
+    traceAvatarShape(ctx, half, half, 100 - strokeW, ratio);
+    ctx.strokeStyle = borderColor;
+    ctx.lineWidth = strokeW;
+    ctx.stroke();
+  } else if (style.borderStyle === 'double') {
+    const outerStroke = strokeW * 0.62;
+    const innerStroke = strokeW * 0.55;
+    const outerHalf = outerStroke / 2;
+    traceAvatarShape(ctx, outerHalf, outerHalf, 100 - outerStroke, ratio);
+    ctx.strokeStyle = borderColor;
+    ctx.lineWidth = outerStroke;
+    ctx.stroke();
+
+    const innerInset = outerStroke + 3.8 + innerStroke / 2;
+    ctx.save();
+    ctx.globalAlpha = 0.82;
+    traceAvatarShape(ctx, innerInset, innerInset, 100 - innerInset * 2, ratio);
+    ctx.strokeStyle = borderColor;
+    ctx.lineWidth = innerStroke;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.restore();
+  return true;
+}
+
 function drawNfcGlyph(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -348,7 +467,16 @@ export async function renderCardFrontToPngBlob(
       maxWidth: innerW,
       align: 'center',
     });
-    drawFittedText(ctx, fullName, cx, Math.round(H * 0.5), {
+    const avatarSize = isSquare ? 94 : 96;
+    const drewAvatar = await drawCardAvatar(
+      ctx,
+      config,
+      palette,
+      Math.round(cx - avatarSize / 2),
+      padY + 78,
+      avatarSize,
+    );
+    drawFittedText(ctx, fullName, cx, Math.round(H * (drewAvatar ? 0.55 : 0.5)), {
       family: displayFamily,
       weight: 600,
       baseSize: isSquare ? 30 : 34,
@@ -360,7 +488,7 @@ export async function renderCardFrontToPngBlob(
       ctx,
       [data.primaryRole, data.secondaryRole].filter(Boolean).join(' · '),
       cx,
-      Math.round(H * 0.58),
+      Math.round(H * (drewAvatar ? 0.63 : 0.58)),
       {
         family: bodyFamily,
         weight: 500,
@@ -416,6 +544,7 @@ export async function renderCardFrontToPngBlob(
       color: safePrimary,
       maxWidth: leftMaxW - 46,
     });
+    await drawCardAvatar(ctx, config, palette, padX, Math.round(H * 0.35), isSquare ? 88 : 96);
     drawFittedText(ctx, fullName, padX, Math.round(H * 0.64), {
       family: displayFamily,
       weight: 600,
@@ -472,7 +601,17 @@ export async function renderCardFrontToPngBlob(
       maxWidth: rightMaxW,
     });
   } else if (config.layoutId === 'architectural') {
-    const leftMaxW = Math.round(innerW * 0.52);
+    const avatarSize = isSquare ? 94 : 104;
+    const drewAvatar = await drawCardAvatar(
+      ctx,
+      config,
+      palette,
+      padX,
+      Math.round(H * 0.625),
+      avatarSize,
+    );
+    const leftTextX = drewAvatar ? padX + avatarSize + 20 : padX;
+    const leftMaxW = Math.round(innerW * 0.52) - (drewAvatar ? avatarSize + 20 : 0);
     const rightMaxW = Math.round(innerW * 0.45);
     await drawLogoOrEmblem(ctx, config, padX, padY, 36, safePrimary, safeSecondary);
     drawFittedText(ctx, companyName, padX + 48, padY + 21, {
@@ -495,21 +634,21 @@ export async function renderCardFrontToPngBlob(
     ctx.moveTo(padX, Math.round(H * 0.56));
     ctx.lineTo(W - padX, Math.round(H * 0.56));
     ctx.stroke();
-    drawFittedText(ctx, fullName, padX, Math.round(H * 0.69), {
+    drawFittedText(ctx, fullName, leftTextX, Math.round(H * 0.69), {
       family: displayFamily,
       weight: 600,
       baseSize: isSquare ? 26 : 32,
       color: safePrimary,
       maxWidth: leftMaxW,
     });
-    drawFittedText(ctx, data.primaryRole, padX, Math.round(H * 0.78), {
+    drawFittedText(ctx, data.primaryRole, leftTextX, Math.round(H * 0.78), {
       family: bodyFamily,
       weight: 500,
       baseSize: isSquare ? 15 : 18,
       color: safeSecondary,
       maxWidth: leftMaxW,
     });
-    drawFittedText(ctx, data.secondaryRole, padX, Math.round(H * 0.86), {
+    drawFittedText(ctx, data.secondaryRole, leftTextX, Math.round(H * 0.86), {
       family: bodyFamily,
       weight: 400,
       baseSize: isSquare ? 14 : 16,
@@ -551,25 +690,28 @@ export async function renderCardFrontToPngBlob(
   } else {
     const col2X = Math.round(W * 0.52);
     const contactY = Math.round(H * 0.68);
-    const identityMaxW = Math.round(innerW * 0.56);
+    const avatarSize = isSquare ? 96 : 108;
+    const drewAvatar = await drawCardAvatar(ctx, config, palette, padX, padY, avatarSize);
+    const identityX = drewAvatar ? padX + avatarSize + 22 : padX;
+    const identityMaxW = Math.round(innerW * 0.56) - (drewAvatar ? avatarSize + 22 : 0);
     const companyMaxW = Math.round(innerW * 0.36);
     const contactMaxW = Math.round(W * 0.44 - padX - 24);
 
-    drawFittedText(ctx, fullName, padX, padY + 34, {
+    drawFittedText(ctx, fullName, identityX, padY + 34, {
       family: displayFamily,
       weight: 600,
       baseSize: isSquare ? 27 : 34,
       color: safePrimary,
       maxWidth: identityMaxW,
     });
-    drawFittedText(ctx, data.primaryRole, padX, padY + 68, {
+    drawFittedText(ctx, data.primaryRole, identityX, padY + 68, {
       family: bodyFamily,
       weight: 500,
       baseSize: isSquare ? 15.5 : 19,
       color: safeSecondary,
       maxWidth: identityMaxW,
     });
-    drawFittedText(ctx, data.secondaryRole, padX, padY + 94, {
+    drawFittedText(ctx, data.secondaryRole, identityX, padY + 94, {
       family: bodyFamily,
       weight: 400,
       baseSize: isSquare ? 14.5 : 18,

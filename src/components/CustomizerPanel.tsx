@@ -6,6 +6,7 @@ import {
   Cloud,
   Copy,
   Download,
+  FileDown,
   ImagePlus,
   Plus,
   Printer,
@@ -13,6 +14,7 @@ import {
   Smartphone,
   Trash2,
   Upload,
+  UserRound,
 } from 'lucide-react';
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {
@@ -24,7 +26,12 @@ import {
   MAX_LINK_SHORTCUTS,
   NFC_INSTRUCTION_PRESETS,
 } from '../data/palettes';
+import {useLanguage} from '../i18n/LanguageContext';
 import type {
+  AvatarBorderColorMode,
+  AvatarBorderStyle,
+  AvatarMaskShape,
+  AvatarStyle,
   BrandEmblemId,
   BusinessCardData,
   CardDesignConfig,
@@ -36,7 +43,12 @@ import type {
   NfcConfig,
   NfcTapAction,
 } from '../types/card';
-import {buildCustomPalette, optimizeLogoImageFile} from '../utils/colorTools';
+import {normalizeAvatarStyle, resolveAvatarBorderColor} from '../utils/avatarStyle';
+import {
+  buildCustomPalette,
+  optimizeAvatarImageFile,
+  optimizeLogoImageFile,
+} from '../utils/colorTools';
 import {
   sanitizeText,
   sanitizeWebsiteUrl,
@@ -44,7 +56,9 @@ import {
 } from '../utils/sanitization';
 import {getNfcTapPayload} from '../utils/vcard';
 import {BrandMark} from './BrandMark';
+import {CardAvatar} from './CardAvatar';
 import {NfcWaveIcon, ShortcutKindIcon} from './NfcIcons';
+import {TypographyQuickSelect} from './TypographyQuickSelect';
 
 interface CustomizerPanelProps {
   config: CardDesignConfig;
@@ -55,11 +69,15 @@ interface CustomizerPanelProps {
   onExportBackSvg: () => void;
   onExportFrontPng: () => void;
   onExportBackPng: () => void;
+  onExportPdfSingle?: () => void;
+  onExportPdfMultiUp?: () => void;
+  isExportingPdf?: boolean;
   onDownloadVCard: () => void;
   onOpenCloudSave: () => void;
   onOpenNfcGuide: () => void;
   onOpenPrintTab: () => void;
   onResetCurrent: () => void;
+  onPreviewFontPairing?: (id: FontPairingId | null) => void;
   isExportingPng: boolean;
 }
 
@@ -91,26 +109,24 @@ const EMBLEM_OPTIONS: {id: BrandEmblemId; label: string}[] = [
 
 const IDENTITY_FIELDS: {
   key: keyof BusinessCardData;
-  label: string;
   maxLength: number;
 }[] = [
-  {key: 'fullName', label: 'Full Name', maxLength: 60},
-  {key: 'primaryRole', label: 'Primary Role', maxLength: 60},
-  {key: 'secondaryRole', label: 'Secondary Role', maxLength: 60},
-  {key: 'companyName', label: 'Company Name', maxLength: 50},
-  {key: 'companyTagline', label: 'Company Tagline', maxLength: 70},
+  {key: 'fullName', maxLength: 60},
+  {key: 'primaryRole', maxLength: 60},
+  {key: 'secondaryRole', maxLength: 60},
+  {key: 'companyName', maxLength: 50},
+  {key: 'companyTagline', maxLength: 70},
 ];
 
 const CONTACT_FIELDS: {
   key: keyof BusinessCardData;
-  label: string;
   type?: 'text' | 'email';
   maxLength: number;
 }[] = [
-  {key: 'phone', label: 'Phone Numbers', maxLength: 50},
-  {key: 'email', label: 'Email Address', type: 'email', maxLength: 80},
-  {key: 'location', label: 'City & Country', maxLength: 60},
-  {key: 'website', label: 'Website URL', maxLength: 80},
+  {key: 'phone', maxLength: 50},
+  {key: 'email', type: 'email', maxLength: 80},
+  {key: 'location', maxLength: 60},
+  {key: 'website', maxLength: 80},
 ];
 
 /**
@@ -125,19 +141,40 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
   onExportBackSvg,
   onExportFrontPng,
   onExportBackPng,
+  onExportPdfSingle,
+  onExportPdfMultiUp,
+  isExportingPdf = false,
   onDownloadVCard,
   onOpenCloudSave,
   onOpenNfcGuide,
   onOpenPrintTab,
   onResetCurrent,
+  onPreviewFontPairing,
   isExportingPng,
 }) => {
   const prefersReducedMotion = useReducedMotion();
+  const {t} = useLanguage();
   const [tab, setTab] = useState<InspectorTab>('content');
   const [logoError, setLogoError] = useState<string | null>(null);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
   const [isDraggingLogo, setIsDraggingLogo] = useState(false);
+  const [isDraggingAvatar, setIsDraggingAvatar] = useState(false);
   const [copiedPayload, setCopiedPayload] = useState(false);
   const logoInputRef = useRef<HTMLInputElement>(null);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+  const activeAvatarStyle = normalizeAvatarStyle(config.avatarStyle);
+
+  const fieldLabels: Record<keyof BusinessCardData, string> = {
+    fullName: t.fieldFullName,
+    primaryRole: t.fieldPrimaryRole,
+    secondaryRole: t.fieldSecondaryRole,
+    companyName: t.custFieldCompanyName,
+    companyTagline: t.fieldCompanyTagline,
+    phone: t.custFieldPhone,
+    email: t.fieldEmail,
+    location: t.custFieldLocation,
+    website: t.custFieldWebsite,
+  };
 
   const pxWidth = Math.round((activeDimension.widthMm / 25.4) * 300);
   const pxHeight = Math.round((activeDimension.heightMm / 25.4) * 300);
@@ -270,6 +307,56 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
     }
   };
 
+  const updateAvatarStyle = (patch: Partial<AvatarStyle>) => {
+    onUpdateConfig((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      avatarStyle: {
+        ...normalizeAvatarStyle(prev.avatarStyle),
+        ...patch,
+      },
+    }));
+  };
+
+  const processAvatarFile = async (file: File) => {
+    const validationError = validateImageUpload(file);
+    if (validationError) {
+      setAvatarError(validationError);
+      return;
+    }
+
+    setAvatarError(null);
+    try {
+      const optimizedDataUrl = await optimizeAvatarImageFile(file);
+      onUpdateConfig((prev) => ({
+        ...prev,
+        updatedAt: new Date().toISOString(),
+        customAvatarDataUrl: optimizedDataUrl,
+        avatarStyle: normalizeAvatarStyle(prev.avatarStyle),
+      }));
+    } catch (error) {
+      setAvatarError(
+        error instanceof Error ? error.message : 'Unable to process uploaded portrait.',
+      );
+    }
+  };
+
+  const handleAvatarUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    await processAvatarFile(file);
+  };
+
+  const handleAvatarDrop = (event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setIsDraggingAvatar(false);
+    const file = event.dataTransfer.files?.[0];
+    if (file) {
+      void processAvatarFile(file);
+    }
+  };
+
   const handleCustomColorChange = (
     slot: 'primary' | 'secondary' | 'gradientStart' | 'gradientEnd',
     hex: string,
@@ -297,7 +384,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
 
   return (
     <aside
-      aria-label="Card customization controls"
+      aria-label={t.custAriaLabel}
       className="bg-white border border-[#E2E6EA] rounded-2xl p-5 flex flex-col gap-5"
     >
       {/* Shared hidden file input so logo upload works from both Content and Design tabs */}
@@ -308,19 +395,26 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
         onChange={handleLogoUpload}
         className="hidden"
       />
+      <input
+        ref={avatarInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        onChange={handleAvatarUpload}
+        className="hidden"
+      />
       {/* Inspector Segmented Navigation */}
       <div className="flex items-center justify-between gap-2">
         <div
           role="tablist"
-          aria-label="Inspector sections"
+          aria-label={t.custSectionsAria}
           className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#EAECEF] border border-[#DDE1E6] flex-1"
         >
           {(
             [
-              {id: 'content', label: 'Content'},
-              {id: 'design', label: 'Design'},
-              {id: 'nfc', label: 'NFC'},
-              {id: 'export', label: 'Export'},
+              {id: 'content', label: t.custTabContent},
+              {id: 'design', label: t.custTabDesign},
+              {id: 'nfc', label: t.custTabNfc},
+              {id: 'export', label: t.custTabExport},
             ] as const
           ).map((item) => {
             const active = tab === item.id;
@@ -358,13 +452,27 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
         <button
           type="button"
           onClick={onResetCurrent}
-          title="Reset card to defaults"
+          title={t.custResetTitle}
           className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-[#5A626A] hover:text-[#171A1D] transition-colors cursor-pointer shrink-0"
         >
           <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Reset</span>
+          <span>{t.custReset}</span>
         </button>
       </div>
+
+      {/* Quick-Select Typography Pairing Dropdown (Accessible from every tab) */}
+      <TypographyQuickSelect
+        value={config.fontPairingId}
+        previewName={config.data.fullName}
+        onSelect={(fontPairingId) =>
+          onUpdateConfig((prev) => ({
+            ...prev,
+            updatedAt: new Date().toISOString(),
+            fontPairingId,
+          }))
+        }
+        onPreviewChange={onPreviewFontPairing}
+      />
 
       <AnimatePresence mode="wait" initial={false}>
       {/* TAB 1: CONTENT */}
@@ -382,7 +490,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
         >
           <div className="flex flex-col gap-3">
             <h3 className="font-display text-xs font-semibold text-[#171A1D]">
-              Identity & Brand
+              {t.custIdentityBrand}
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {IDENTITY_FIELDS.map((field) => (
@@ -395,7 +503,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                   }`}
                 >
                   <span className="text-[11px] font-medium text-[#4D555E]">
-                    {field.label}
+                    {fieldLabels[field.key]}
                   </span>
                   <input
                     type="text"
@@ -428,12 +536,12 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                 </div>
                 <div className="min-w-0">
                   <div className="text-xs font-medium text-[#171A1D] truncate">
-                    {config.customLogoDataUrl ? 'Custom Logo Active' : 'Company Logo'}
+                    {config.customLogoDataUrl ? t.custCustomLogoActive : t.custCompanyLogo}
                   </div>
                   <div className="text-[11px] text-[#5A626A] truncate">
                     {config.customLogoDataUrl
-                      ? 'PNG/WebP optimized for print'
-                      : 'Upload PNG, JPG, or WebP'}
+                      ? t.custLogoOptimizedHint
+                      : t.custLogoUploadHint}
                   </div>
                 </div>
               </div>
@@ -444,7 +552,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#DCE0E5] bg-white text-[11px] font-medium text-[#171A1D] hover:bg-[#F4F6F7] transition-colors cursor-pointer"
                 >
                   <ImagePlus className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{config.customLogoDataUrl ? 'Replace' : 'Upload Logo'}</span>
+                  <span>{config.customLogoDataUrl ? t.custLogoReplace : t.custLogoUpload}</span>
                 </button>
                 {config.customLogoDataUrl && (
                   <button
@@ -456,7 +564,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                         customLogoDataUrl: undefined,
                       }))
                     }
-                    aria-label="Remove custom logo"
+                    aria-label={t.custLogoRemoveAria}
                     className="p-1.5 rounded-lg border border-[#DCE0E5] bg-white text-[#5A626A] hover:text-[#171A1D] cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -467,19 +575,75 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
             {logoError && (
               <p className="text-[11px] text-[#B91C1C]">{logoError}</p>
             )}
+
+            {/* Quick Profile Portrait Shortcut */}
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-[#E6E9ED] bg-[#FAFBFD] px-3 py-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-full border border-[#DCE0E5] bg-white flex items-center justify-center shrink-0 overflow-hidden p-0.5">
+                  {config.customAvatarDataUrl ? (
+                    <CardAvatar
+                      src={config.customAvatarDataUrl}
+                      avatarStyle={activeAvatarStyle}
+                      palette={activePalette}
+                      alt={t.custAvatarTitle}
+                      className="w-full h-full"
+                    />
+                  ) : (
+                    <UserRound className="w-4 h-4 text-[#5A626A]" aria-hidden="true" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-[#171A1D] truncate">
+                    {config.customAvatarDataUrl ? t.custAvatarActive : t.custAvatarTitle}
+                  </div>
+                  <div className="text-[11px] text-[#5A626A] truncate">
+                    {t.custAvatarHint}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => avatarInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#DCE0E5] bg-white text-[11px] font-medium text-[#171A1D] hover:bg-[#F4F6F7] transition-colors cursor-pointer"
+                >
+                  <ImagePlus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{config.customAvatarDataUrl ? t.custLogoReplace : t.custAvatarUpload}</span>
+                </button>
+                {config.customAvatarDataUrl && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateConfig((prev) => ({
+                        ...prev,
+                        updatedAt: new Date().toISOString(),
+                        customAvatarDataUrl: undefined,
+                      }))
+                    }
+                    aria-label={t.custAvatarRemoveAria}
+                    className="p-1.5 rounded-lg border border-[#DCE0E5] bg-white text-[#5A626A] hover:text-[#171A1D] cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </div>
+            {avatarError && (
+              <p className="text-[11px] text-[#B91C1C]">{avatarError}</p>
+            )}
           </div>
 
           <div className="h-px bg-[#ECEFF2]" />
 
           <div className="flex flex-col gap-3">
             <h3 className="font-display text-xs font-semibold text-[#171A1D]">
-              Contact Channels
+              {t.custContactChannels}
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {CONTACT_FIELDS.map((field) => (
                 <label key={field.key} className="flex flex-col gap-1">
                   <span className="text-[11px] font-medium text-[#4D555E]">
-                    {field.label}
+                    {fieldLabels[field.key]}
                   </span>
                   <input
                     type={field.type ?? 'text'}
@@ -505,7 +669,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
           <div className="flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[#171A1D]">
-                Back QR Code
+                {t.custBackQrCode}
               </span>
               <button
                 type="button"
@@ -523,7 +687,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                     : 'bg-[#FAFBFD] text-[#5A626A] border-[#DCE0E5]'
                 }`}
               >
-                {config.includeQrOnBack ? 'Enabled' : 'Hidden'}
+                {config.includeQrOnBack ? t.custEnabled : t.custHidden}
               </button>
             </div>
 
@@ -538,8 +702,8 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                 >
                   {(
                     [
-                      {id: 'vcard', label: 'vCard Contact'},
-                      {id: 'website', label: 'Website URL'},
+                      {id: 'vcard', label: t.custQrVCard},
+                      {id: 'website', label: t.custQrWebsite},
                     ] as const
                   ).map((mode) => {
                     const active = config.qrMode === mode.id;
@@ -587,11 +751,11 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
               </div>
               <div className="min-w-0">
                 <div className="text-xs font-medium text-[#171A1D] truncate">
-                  Digital NFC & Link Shortcuts
+                  {t.custNfcShortcutCardTitle}
                 </div>
                 <div className="text-[11px] text-[#5A626A] truncate">
-                  {activeNfc.enabled ? activeNfc.tapInstruction : 'NFC disabled'} ·{' '}
-                  {shortcuts.length} {shortcuts.length === 1 ? 'link' : 'links'}
+                  {activeNfc.enabled ? activeNfc.tapInstruction : t.custNfcDisabledShort} ·{' '}
+                  {t.custLinksCount(shortcuts.length)}
                 </div>
               </div>
             </div>
@@ -600,7 +764,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
               onClick={() => setTab('nfc')}
               className="px-2.5 py-1.5 rounded-lg border border-[#DCE0E5] bg-white text-[11px] font-medium text-[#171A1D] hover:bg-[#F4F6F7] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
             >
-              Configure
+              {t.custConfigure}
             </button>
           </div>
         </motion.div>
@@ -622,7 +786,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
           {/* Card Dimensions */}
           <div className="flex flex-col gap-2">
             <h3 className="font-display text-xs font-semibold text-[#171A1D]">
-              Card Dimensions
+              {t.custCardDimensions}
             </h3>
             <div className="grid grid-cols-2 gap-2">
               {CARD_DIMENSIONS.map((dim) => {
@@ -657,7 +821,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
           {/* Layout Template */}
           <div className="flex flex-col gap-2">
             <h3 className="font-display text-xs font-semibold text-[#171A1D]">
-              Layout Structure
+              {t.custLayoutStructure}
             </h3>
             <div className="grid grid-cols-2 gap-2">
               {CARD_LAYOUTS.map((layout) => {
@@ -693,88 +857,52 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
           <div className="flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-display text-xs font-semibold text-[#171A1D]">
-                Font Selector
+                {t.custTypographyPairings}
               </h3>
-              <span className="text-[11px] text-[#5A626A] truncate">
-                {selectedFontPair.sampleLabel}
+              <span className="text-[11px] text-[#5A626A] capitalize truncate">
+                {selectedFontPair.category} · {selectedFontPair.sampleLabel}
               </span>
             </div>
 
-            <label className="relative block">
-              <span className="sr-only">Select card font pairing</span>
-              <select
-                aria-label="Font Selector"
-                value={config.fontPairingId}
-                onChange={(e) =>
-                  onUpdateConfig((prev) => ({
-                    ...prev,
-                    updatedAt: new Date().toISOString(),
-                    fontPairingId: e.target.value as FontPairingId,
-                  }))
-                }
-                className="w-full appearance-none rounded-lg border border-[#DCE0E5] bg-[#FAFBFD] pl-3 pr-9 py-2 text-xs font-medium text-[#171A1D] focus:border-[#1E2D2A] focus:bg-white focus:outline-none transition-colors cursor-pointer"
-              >
-                {FONT_PAIRINGS.map((pair) => (
-                  <option key={pair.id} value={pair.id}>
-                    {pair.name} · {pair.sampleLabel}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                className="w-4 h-4 text-[#5A626A] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                aria-hidden="true"
-              />
-            </label>
-
-            {/* Live Typography Preview & Quick Swatches */}
-            <div className="rounded-xl border border-[#E6E9ED] bg-[#FAFBFD] px-3.5 py-2.5 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div
-                  className="text-sm font-semibold text-[#171A1D] truncate"
-                  style={{fontFamily: selectedFontPair.displayFamily}}
-                >
-                  {config.data.fullName || 'Your Name'}
-                </div>
-                <div
-                  className="text-[11px] text-[#5A626A] truncate"
-                  style={{fontFamily: selectedFontPair.bodyFamily}}
-                >
-                  {selectedFontPair.name}
-                </div>
-              </div>
-              <span
-                className="text-lg font-semibold text-[#1E2D2A] shrink-0"
-                style={{fontFamily: selectedFontPair.displayFamily}}
-              >
-                Aa
-              </span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-1.5">
+            <div
+              className="grid grid-cols-2 gap-1.5"
+              onMouseLeave={() => onPreviewFontPairing?.(null)}
+            >
               {FONT_PAIRINGS.map((pair) => (
                 <button
                   key={pair.id}
                   type="button"
-                  onClick={() =>
+                  onMouseEnter={() => onPreviewFontPairing?.(pair.id)}
+                  onFocus={() => onPreviewFontPairing?.(pair.id)}
+                  onClick={() => {
+                    onPreviewFontPairing?.(null);
                     onUpdateConfig((prev) => ({
                       ...prev,
                       updatedAt: new Date().toISOString(),
                       fontPairingId: pair.id,
-                    }))
-                  }
-                  className={`px-2 py-2 rounded-lg border text-center transition-colors cursor-pointer ${
+                    }));
+                  }}
+                  className={`px-2.5 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
                     config.fontPairingId === pair.id
                       ? 'border-[#1E2D2A] bg-[#F5F7F6]'
                       : 'border-[#E6E9ED] hover:border-[#C5CCD3]'
                   }`}
                 >
-                  <div
-                    className="text-xs font-semibold text-[#171A1D] truncate"
-                    style={{fontFamily: pair.displayFamily}}
-                  >
-                    Aa Bb
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="text-xs font-semibold text-[#171A1D] truncate"
+                      style={{fontFamily: pair.displayFamily}}
+                    >
+                      Aa Bb
+                    </span>
+                    <span className="text-[9px] font-medium uppercase tracking-wide text-[#6B747D] shrink-0">
+                      {pair.category}
+                    </span>
                   </div>
-                  <div className="mt-0.5 text-[10px] text-[#5A626A] truncate">
+                  <div
+                    className="mt-0.5 text-[10px] text-[#5A626A] truncate"
+                    style={{fontFamily: pair.bodyFamily}}
+                  >
                     {pair.sampleLabel}
                   </div>
                 </button>
@@ -787,7 +915,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
           {/* Brand Mark & Custom Logo Upload */}
           <div className="flex flex-col gap-3">
             <h3 className="font-display text-xs font-semibold text-[#171A1D]">
-              Brand Mark & Custom Logo Upload
+              {t.custBrandMarkTitle}
             </h3>
 
             <div className="grid grid-cols-4 gap-1.5">
@@ -853,11 +981,11 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                 <div className="min-w-0">
                   <div className="text-xs font-medium text-[#171A1D] truncate">
                     {config.customLogoDataUrl
-                      ? 'Custom Logo Uploaded'
-                      : 'Drop or Upload Custom Logo'}
+                      ? t.custLogoUploaded
+                      : t.custLogoDropTitle}
                   </div>
                   <div className="text-[10px] text-[#5A626A] truncate">
-                    PNG, JPG, WebP · Auto-scaled up to 512px
+                    {t.custLogoScaleHint}
                   </div>
                 </div>
               </div>
@@ -869,7 +997,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1E2D2A] text-[11px] font-medium text-white hover:bg-[#2B3F3B] transition-colors cursor-pointer"
                 >
                   <ImagePlus className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{config.customLogoDataUrl ? 'Replace' : 'Browse'}</span>
+                  <span>{config.customLogoDataUrl ? t.custLogoReplace : t.custBrowse}</span>
                 </button>
                 {config.customLogoDataUrl && (
                   <button
@@ -881,7 +1009,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                         customLogoDataUrl: undefined,
                       }))
                     }
-                    aria-label="Remove custom logo"
+                    aria-label={t.custLogoRemoveAria}
                     className="p-1.5 rounded-lg border border-[#DCE0E5] bg-white text-[#5A626A] hover:text-[#171A1D] cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -896,14 +1024,231 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
 
           <div className="h-px bg-[#ECEFF2]" />
 
+          {/* Profile Portrait / Avatar Upload & Mask/Border Styling */}
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display text-xs font-semibold text-[#171A1D]">
+                {t.custAvatarTitle}
+              </h3>
+              {config.customAvatarDataUrl && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateConfig((prev) => ({
+                      ...prev,
+                      updatedAt: new Date().toISOString(),
+                      customAvatarDataUrl: undefined,
+                    }))
+                  }
+                  className="text-[11px] text-[#5A626A] hover:text-[#171A1D] transition-colors cursor-pointer"
+                >
+                  {t.custAvatarRemoveAria}
+                </button>
+              )}
+            </div>
+
+            {/* Drag-and-Drop Portrait Upload Zone */}
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDraggingAvatar(true);
+              }}
+              onDragLeave={() => setIsDraggingAvatar(false)}
+              onDrop={handleAvatarDrop}
+              className={`rounded-xl border border-dashed p-3 transition-colors flex items-center justify-between gap-3 ${
+                isDraggingAvatar
+                  ? 'border-[#1E2D2A] bg-[#EEF2EF]'
+                  : 'border-[#CFD5DC] bg-[#FAFBFD]'
+              }`}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-11 h-11 rounded-full border border-[#DCE0E5] bg-white flex items-center justify-center shrink-0 overflow-hidden p-0.5">
+                  {config.customAvatarDataUrl ? (
+                    <CardAvatar
+                      src={config.customAvatarDataUrl}
+                      avatarStyle={activeAvatarStyle}
+                      palette={activePalette}
+                      alt={t.custAvatarTitle}
+                      className="w-full h-full"
+                    />
+                  ) : (
+                    <Upload className="w-4 h-4 text-[#5A626A]" aria-hidden="true" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-[#171A1D] truncate">
+                    {config.customAvatarDataUrl
+                      ? t.custAvatarActive
+                      : t.custAvatarDropTitle}
+                  </div>
+                  <div className="text-[10px] text-[#5A626A] truncate">
+                    {t.custAvatarScaleHint}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => avatarInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1E2D2A] text-[11px] font-medium text-white hover:bg-[#2B3F3B] transition-colors cursor-pointer shrink-0"
+              >
+                <ImagePlus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{config.customAvatarDataUrl ? t.custLogoReplace : t.custBrowse}</span>
+              </button>
+            </div>
+            {avatarError && (
+              <p className="text-[11px] text-[#B91C1C]">{avatarError}</p>
+            )}
+
+            {/* Mask Shape Selector */}
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[11px] font-medium text-[#4D555E]">
+                {t.custAvatarMaskLabel}
+              </span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    {id: 'circle', label: t.custAvatarShapeCircle, radiusClass: 'rounded-full'},
+                    {id: 'rounded', label: t.custAvatarShapeRounded, radiusClass: 'rounded-[4px]'},
+                    {id: 'square', label: t.custAvatarShapeSquare, radiusClass: 'rounded-none'},
+                  ] as Array<{id: AvatarMaskShape; label: string; radiusClass: string}>
+                ).map((shapeOption) => {
+                  const selected = activeAvatarStyle.shape === shapeOption.id;
+                  return (
+                    <button
+                      key={shapeOption.id}
+                      type="button"
+                      onClick={() => updateAvatarStyle({shape: shapeOption.id})}
+                      className={`inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
+                        selected
+                          ? 'border-[#1E2D2A] bg-[#F5F7F6] text-[#171A1D]'
+                          : 'border-[#E6E9ED] bg-white text-[#5A626A] hover:border-[#C5CCD3] hover:text-[#171A1D]'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`w-3 h-3 border-2 border-current ${shapeOption.radiusClass}`}
+                      />
+                      <span>{shapeOption.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Border Style Selector */}
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[11px] font-medium text-[#4D555E]">
+                {t.custAvatarBorderStyleLabel}
+              </span>
+              <div className="grid grid-cols-4 gap-1.5">
+                {(
+                  [
+                    {id: 'none', label: t.custAvatarBorderNone},
+                    {id: 'solid', label: t.custAvatarBorderSolid},
+                    {id: 'ring', label: t.custAvatarBorderRing},
+                    {id: 'double', label: t.custAvatarBorderDouble},
+                  ] as Array<{id: AvatarBorderStyle; label: string}>
+                ).map((borderOption) => {
+                  const selected = activeAvatarStyle.borderStyle === borderOption.id;
+                  return (
+                    <button
+                      key={borderOption.id}
+                      type="button"
+                      onClick={() => updateAvatarStyle({borderStyle: borderOption.id})}
+                      className={`px-2 py-1.5 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
+                        selected
+                          ? 'border-[#1E2D2A] bg-[#F5F7F6] text-[#171A1D]'
+                          : 'border-[#E6E9ED] bg-white text-[#5A626A] hover:border-[#C5CCD3] hover:text-[#171A1D]'
+                      }`}
+                    >
+                      {borderOption.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Border Thickness & Color (only shown when a border is enabled) */}
+            {activeAvatarStyle.borderStyle !== 'none' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-0.5">
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11px] font-medium text-[#4D555E]">
+                    {t.custAvatarBorderWidthLabel}
+                  </span>
+                  <div className="grid grid-cols-3 gap-1">
+                    {([1, 2, 3] as const).map((w) => {
+                      const selected = activeAvatarStyle.borderWidth === w;
+                      return (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() => updateAvatarStyle({borderWidth: w})}
+                          className={`py-1.5 rounded-lg border font-mono text-[11px] font-medium transition-colors cursor-pointer ${
+                            selected
+                              ? 'border-[#1E2D2A] bg-[#F5F7F6] text-[#171A1D]'
+                              : 'border-[#E6E9ED] bg-white text-[#5A626A] hover:border-[#C5CCD3]'
+                          }`}
+                        >
+                          {w}px
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11px] font-medium text-[#4D555E]">
+                    {t.custAvatarBorderColorLabel}
+                  </span>
+                  <div className="grid grid-cols-4 gap-1">
+                    {(
+                      [
+                        {id: 'accent', label: t.custAvatarColorAccent},
+                        {id: 'primary', label: t.custAvatarColorPrimary},
+                        {id: 'border', label: t.custAvatarColorBorder},
+                        {id: 'light', label: t.custAvatarColorLight},
+                      ] as Array<{id: AvatarBorderColorMode; label: string}>
+                    ).map((colorOption) => {
+                      const selected = activeAvatarStyle.borderColorMode === colorOption.id;
+                      const swatchHex = resolveAvatarBorderColor(colorOption.id, activePalette);
+                      return (
+                        <button
+                          key={colorOption.id}
+                          type="button"
+                          title={colorOption.label}
+                          aria-label={colorOption.label}
+                          aria-pressed={selected}
+                          onClick={() => updateAvatarStyle({borderColorMode: colorOption.id})}
+                          className={`h-[30px] rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+                            selected
+                              ? 'border-[#1E2D2A] bg-[#F5F7F6]'
+                              : 'border-[#E6E9ED] bg-white hover:border-[#C5CCD3]'
+                          }`}
+                        >
+                          <span
+                            className="w-4 h-4 rounded-full border border-[#C5CCD3]"
+                            style={{backgroundColor: swatchHex}}
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="h-px bg-[#ECEFF2]" />
+
           {/* Color System */}
           <div className="flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-display text-xs font-semibold text-[#171A1D]">
-                Color Palette
+                {t.custColorPalette}
               </h3>
               <span className="font-mono text-[11px] text-[#5A626A] tabular-nums">
-                Contrast {activePalette.contrastRatio}
+                {t.custContrastLabel(activePalette.contrastRatio)}
               </span>
             </div>
 
@@ -954,10 +1299,10 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
             <div className="pt-1 grid grid-cols-4 gap-2">
               {(
                 [
-                  {slot: 'primary', label: 'Primary', value: activePalette.primary},
-                  {slot: 'secondary', label: 'Accent', value: activePalette.secondary},
-                  {slot: 'gradientStart', label: 'Surface 1', value: activePalette.gradientStart},
-                  {slot: 'gradientEnd', label: 'Surface 2', value: activePalette.gradientEnd},
+                  {slot: 'primary', label: t.custSwatchPrimary, value: activePalette.primary},
+                  {slot: 'secondary', label: t.custSwatchAccent, value: activePalette.secondary},
+                  {slot: 'gradientStart', label: t.custSwatchSurface1, value: activePalette.gradientStart},
+                  {slot: 'gradientEnd', label: t.custSwatchSurface2, value: activePalette.gradientEnd},
                 ] as const
               ).map((item) => (
                 <label
@@ -993,7 +1338,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                     : 'border-[#DCE0E5] text-[#5A626A]'
                 }`}
               >
-                {config.subtleGradient ? 'Subtle Gradient: On' : 'Flat Paper: On'}
+                {config.subtleGradient ? t.custSubtleGradOn : t.custFlatPaperOn}
               </button>
 
               <button
@@ -1007,7 +1352,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                 }
                 className="px-2.5 py-2 rounded-lg border border-[#DCE0E5] text-xs font-medium text-[#171A1D] hover:bg-[#FAFBFD] transition-colors cursor-pointer"
               >
-                Back: {config.backVariant === 'inverse' ? 'Contrast' : 'Tonal'}
+                {config.backVariant === 'inverse' ? t.custBackContrast : t.custBackTonal}
               </button>
             </div>
           </div>
@@ -1033,7 +1378,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
               <div className="flex items-center gap-2 min-w-0">
                 <NfcWaveIcon color="#1E2D2A" size={16} className="shrink-0" />
                 <h3 className="font-display text-xs font-semibold text-[#171A1D] truncate">
-                  Digital NFC vCard Tap
+                  {t.custNfcTitle}
                 </h3>
               </div>
               <button
@@ -1052,7 +1397,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                     : 'bg-[#FAFBFD] text-[#5A626A] border-[#DCE0E5]'
                 }`}
               >
-                {activeNfc.enabled ? 'Enabled' : 'Disabled'}
+                {activeNfc.enabled ? t.custEnabled : t.custDisabled}
               </button>
             </div>
 
@@ -1061,7 +1406,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                 <label className="flex flex-col gap-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-medium text-[#4D555E]">
-                      Tap Instruction Label
+                      {t.custTapInstructionLabel}
                     </span>
                     <span className="font-mono text-[10px] text-[#6B747D] tabular-nums">
                       {activeNfc.tapInstruction.length}/60
@@ -1077,7 +1422,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                         tapInstruction: sanitizeText(e.target.value, 60),
                       }))
                     }
-                    placeholder="Tap phone to save contact"
+                    placeholder={t.custTapInstructionPlaceholder}
                     className="w-full rounded-lg border border-[#DCE0E5] bg-[#FAFBFD] px-3 py-2 text-xs text-[#171A1D] focus:border-[#1E2D2A] focus:bg-white focus:outline-none transition-colors"
                   />
                 </label>
@@ -1109,14 +1454,14 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
 
                 <div className="flex flex-col gap-1.5">
                   <span className="text-[11px] font-medium text-[#4D555E]">
-                    Primary Tap Action
+                    {t.custPrimaryTapAction}
                   </span>
                   <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#EAECEF] border border-[#DDE1E6]">
                     {(
                       [
-                        {id: 'vcard', label: 'vCard'},
-                        {id: 'website', label: 'Website'},
-                        {id: 'shortcut', label: 'Shortcut'},
+                        {id: 'vcard', label: t.custActionVCard},
+                        {id: 'website', label: t.custActionWebsite},
+                        {id: 'shortcut', label: t.custActionShortcut},
                       ] as const
                     ).map((option) => {
                       const active = activeNfc.tapAction === option.id;
@@ -1150,12 +1495,12 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                 {activeNfc.tapAction === 'shortcut' && (
                   <label className="flex flex-col gap-1">
                     <span className="text-[11px] font-medium text-[#4D555E]">
-                      Target Shortcut on Tap
+                      {t.custTargetShortcutLabel}
                     </span>
                     {shortcuts.length > 0 ? (
                       <div className="relative">
                         <select
-                          aria-label="Target Shortcut on Tap"
+                          aria-label={t.custTargetShortcutLabel}
                           value={activeNfc.primaryShortcutId ?? shortcuts[0]?.id}
                           onChange={(e) =>
                             updateNfcConfig((prev) => ({
@@ -1167,7 +1512,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                         >
                           {shortcuts.map((s) => (
                             <option key={s.id} value={s.id}>
-                              {s.label || 'Untitled Shortcut'}
+                              {s.label || t.custActionShortcut}
                             </option>
                           ))}
                         </select>
@@ -1178,7 +1523,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                       </div>
                     ) : (
                       <p className="text-[11px] text-[#5A626A]">
-                        Add a link shortcut below to bind it to NFC tap.
+                        {t.custNoShortcutTargetHint}
                       </p>
                     )}
                   </label>
@@ -1186,7 +1531,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
 
                 <div className="flex items-center justify-between gap-2 pt-0.5">
                   <span className="text-xs text-[#3D444B]">
-                    Show NFC prompt on card back
+                    {t.custShowNfcPromptOnBack}
                   </span>
                   <button
                     type="button"
@@ -1204,7 +1549,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                         : 'bg-[#FAFBFD] text-[#5A626A] border-[#DCE0E5]'
                     }`}
                   >
-                    {activeNfc.showBadgeOnBack ? 'Visible' : 'Hidden'}
+                    {activeNfc.showBadgeOnBack ? t.custVisible : t.custHidden}
                   </button>
                 </div>
               </div>
@@ -1217,7 +1562,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
           <div className="flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-display text-xs font-semibold text-[#171A1D]">
-                Link Shortcuts
+                {t.custLinkShortcutsTitle}
               </h3>
               <span className="font-mono text-[11px] text-[#5A626A] tabular-nums">
                 {shortcuts.length} / {MAX_LINK_SHORTCUTS}
@@ -1225,7 +1570,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
             </div>
 
             <p className="text-[11px] text-[#5A626A] leading-relaxed">
-              Shortcuts are embedded directly into your vCard (.vcf), QR code, and digital tap preview.
+              {t.custLinkShortcutsDesc}
             </p>
 
             {shortcuts.length < MAX_LINK_SHORTCUTS && (
@@ -1247,7 +1592,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
 
             {shortcuts.length === 0 ? (
               <div className="rounded-xl border border-dashed border-[#CFD5DC] bg-[#FAFBFD] px-3.5 py-4 text-center text-xs text-[#5A626A]">
-                No link shortcuts added yet. Choose a preset above to attach booking, LinkedIn, or portfolio links.
+                {t.custLinkShortcutsEmpty}
               </div>
             ) : (
               <div className="flex flex-col gap-2.5">
@@ -1261,7 +1606,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                       <div className="flex items-center gap-2">
                         <div className="relative w-28 shrink-0">
                           <select
-                            aria-label="Shortcut type"
+                            aria-label={t.custShortcutTypeAria}
                             value={shortcut.kind}
                             onChange={(e) =>
                               handleUpdateShortcut(shortcut.id, {
@@ -1291,15 +1636,15 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                               label: sanitizeText(e.target.value, 32),
                             })
                           }
-                          placeholder="Shortcut label"
-                          aria-label="Shortcut label"
+                          placeholder={t.custShortcutLabelPlaceholder}
+                          aria-label={t.custShortcutLabelPlaceholder}
                           className="flex-1 min-w-0 rounded-lg border border-[#DCE0E5] bg-white px-2.5 py-1.5 text-xs text-[#171A1D] focus:border-[#1E2D2A] focus:outline-none"
                         />
 
                         <button
                           type="button"
                           onClick={() => handleRemoveShortcut(shortcut.id)}
-                          aria-label={`Remove ${shortcut.label || 'shortcut'}`}
+                          aria-label={`Remove ${shortcut.label || t.custActionShortcut}`}
                           className="p-1.5 rounded-lg border border-[#DCE0E5] bg-white text-[#5A626A] hover:text-[#B91C1C] transition-colors cursor-pointer shrink-0"
                         >
                           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1322,7 +1667,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
 
                       {shortcut.url.trim() && !validUrl && (
                         <p className="text-[10px] text-[#B91C1C]">
-                          Enter a valid http:// or https:// web address.
+                          {t.custShortcutUrlError}
                         </p>
                       )}
                     </div>
@@ -1338,7 +1683,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
           <div className="rounded-xl border border-[#E6E9ED] bg-[#FAFBFD] p-3.5 flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[#171A1D]">
-                NFC Tag Payload · {nfcPayloadInfo.actionLabel}
+                {t.custNfcPayloadHeader(nfcPayloadInfo.actionLabel)}
               </span>
               <button
                 type="button"
@@ -1348,12 +1693,12 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                 {copiedPayload ? (
                   <>
                     <Check className="w-3 h-3 text-[#1E2D2A]" aria-hidden="true" />
-                    <span>Copied</span>
+                    <span>{t.shareCopied}</span>
                   </>
                 ) : (
                   <>
                     <Copy className="w-3 h-3" aria-hidden="true" />
-                    <span>Copy Payload</span>
+                    <span>{t.custCopyPayload}</span>
                   </>
                 )}
               </button>
@@ -1368,7 +1713,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
               className="mt-1 w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-lg bg-[#1E2D2A] text-xs font-medium text-white hover:bg-[#2B3F3B] transition-colors cursor-pointer"
             >
               <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>How to Write NFC Cards &amp; Stickers</span>
+              <span>{t.custOpenNfcGuideBtn}</span>
             </button>
           </div>
         </motion.div>
@@ -1389,16 +1734,46 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
         >
           <div className="p-3.5 rounded-xl bg-[#F6F7F8] border border-[#E6E9ED] flex flex-col gap-1">
             <span className="text-xs font-semibold text-[#171A1D]">
-              Output Calibration
+              {t.custOutputCalibration}
             </span>
             <span className="font-mono text-[11px] text-[#5A626A] tabular-nums">
               {activeDimension.label} · {pxWidth} × {pxHeight} px @ 300 DPI
             </span>
           </div>
 
+          {(onExportPdfSingle || onExportPdfMultiUp) && (
+            <div className="flex flex-col gap-2">
+              <span className="text-[11px] font-medium text-[#5A626A]">
+                {t.custPdfHeading}
+              </span>
+              {onExportPdfSingle && (
+                <button
+                  type="button"
+                  disabled={isExportingPdf}
+                  onClick={onExportPdfSingle}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-[#1E2D2A] text-xs font-medium text-white hover:bg-[#2B3F3B] disabled:opacity-60 transition-colors cursor-pointer"
+                >
+                  <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{isExportingPdf ? t.printExportingPdf : t.custDownloadPdfBtn}</span>
+                </button>
+              )}
+              {onExportPdfMultiUp && (
+                <button
+                  type="button"
+                  disabled={isExportingPdf}
+                  onClick={onExportPdfMultiUp}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-[#1E2D2A] bg-[#F4F7F6] text-xs font-semibold text-[#1E2D2A] hover:bg-[#E7EFEC] disabled:opacity-60 transition-colors cursor-pointer"
+                >
+                  <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{isExportingPdf ? t.printExportingPdf : t.custDownloadMultiUpPdfBtn}</span>
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="flex flex-col gap-2">
             <span className="text-[11px] font-medium text-[#5A626A]">
-              High-Resolution Raster (300 DPI PNG)
+              {t.custRasterHeading}
             </span>
             <div className="grid grid-cols-2 gap-2">
               <button
@@ -1408,7 +1783,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                 className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-[#DCE0E5] bg-white text-xs font-medium text-[#171A1D] hover:bg-[#F5F7F8] disabled:opacity-50 transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Front PNG</span>
+                <span>{t.custFrontPng}</span>
               </button>
               <button
                 type="button"
@@ -1417,14 +1792,14 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                 className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-[#DCE0E5] bg-white text-xs font-medium text-[#171A1D] hover:bg-[#F5F7F8] disabled:opacity-50 transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Back PNG</span>
+                <span>{t.custBackPng}</span>
               </button>
             </div>
           </div>
 
           <div className="flex flex-col gap-2">
             <span className="text-[11px] font-medium text-[#5A626A]">
-              Print-Ready Vector (Exact Millimeters)
+              {t.custVectorHeading}
             </span>
             <div className="grid grid-cols-2 gap-2">
               <button
@@ -1433,7 +1808,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                 className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-[#DCE0E5] bg-white text-xs font-medium text-[#171A1D] hover:bg-[#F5F7F8] transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Front SVG</span>
+                <span>{t.custFrontSvg}</span>
               </button>
               <button
                 type="button"
@@ -1441,7 +1816,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
                 className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-[#DCE0E5] bg-white text-xs font-medium text-[#171A1D] hover:bg-[#F5F7F8] transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Back SVG</span>
+                <span>{t.custBackSvg}</span>
               </button>
             </div>
           </div>
@@ -1455,7 +1830,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
               className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-[#DCE0E5] bg-white text-xs font-medium text-[#171A1D] hover:bg-[#F5F7F8] transition-colors cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Download Contact vCard (.vcf)</span>
+              <span>{t.custDownloadVCardBtn}</span>
             </button>
 
             <button
@@ -1464,16 +1839,16 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
               className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-[#1E2D2A] bg-[#F4F7F6] text-xs font-semibold text-[#1E2D2A] hover:bg-[#E7EFEC] transition-colors cursor-pointer"
             >
               <Cloud className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Save to Cloud Storage</span>
+              <span>{t.custSaveToCloudBtn}</span>
             </button>
 
             <button
               type="button"
               onClick={onOpenPrintTab}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#1E2D2A] text-xs font-medium text-white hover:bg-[#2B3F3B] transition-colors cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-[#DCE0E5] bg-white text-xs font-medium text-[#171A1D] hover:bg-[#F5F7F8] transition-colors cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Configure & Print Sheet ({activeDimension.label})</span>
+              <span>{t.custConfigurePrintBtn(activeDimension.label)}</span>
             </button>
           </div>
         </motion.div>

@@ -4,6 +4,7 @@ import type {
   CardDimensionSpec,
   CardLayoutId,
   ColorPalette,
+  FontCategory,
   FontPairingId,
   NfcConfig,
 } from '../types/card';
@@ -80,6 +81,7 @@ export const FONT_PAIRINGS: {
   displayFamily: string;
   bodyFamily: string;
   sampleLabel: string;
+  category: FontCategory;
 }[] = [
   {
     id: 'jakarta-dm',
@@ -87,6 +89,7 @@ export const FONT_PAIRINGS: {
     displayFamily: '"Plus Jakarta Sans", sans-serif',
     bodyFamily: '"DM Sans", sans-serif',
     sampleLabel: 'Modern Geometric',
+    category: 'grotesque',
   },
   {
     id: 'outfit-jakarta',
@@ -94,20 +97,7 @@ export const FONT_PAIRINGS: {
     displayFamily: '"Outfit", sans-serif',
     bodyFamily: '"Plus Jakarta Sans", sans-serif',
     sampleLabel: 'Technical Clean',
-  },
-  {
-    id: 'cormorant-dm',
-    name: 'Cormorant + DM Sans',
-    displayFamily: '"Cormorant Garamond", Georgia, serif',
-    bodyFamily: '"DM Sans", sans-serif',
-    sampleLabel: 'Editorial Serif',
-  },
-  {
-    id: 'playfair-inter',
-    name: 'Playfair Display + Inter',
-    displayFamily: '"Playfair Display", Georgia, serif',
-    bodyFamily: '"Inter", sans-serif',
-    sampleLabel: 'Classic Luxury',
+    category: 'grotesque',
   },
   {
     id: 'space-dm',
@@ -115,6 +105,23 @@ export const FONT_PAIRINGS: {
     displayFamily: '"Space Grotesk", sans-serif',
     bodyFamily: '"DM Sans", sans-serif',
     sampleLabel: 'Studio Tech',
+    category: 'grotesque',
+  },
+  {
+    id: 'cormorant-dm',
+    name: 'Cormorant + DM Sans',
+    displayFamily: '"Cormorant Garamond", Georgia, serif',
+    bodyFamily: '"DM Sans", sans-serif',
+    sampleLabel: 'Editorial Serif',
+    category: 'serif',
+  },
+  {
+    id: 'playfair-inter',
+    name: 'Playfair Display + Inter',
+    displayFamily: '"Playfair Display", Georgia, serif',
+    bodyFamily: '"Inter", sans-serif',
+    sampleLabel: 'Classic Luxury',
+    category: 'serif',
   },
   {
     id: 'merriweather-jakarta',
@@ -122,6 +129,23 @@ export const FONT_PAIRINGS: {
     displayFamily: '"Merriweather", Georgia, serif',
     bodyFamily: '"Plus Jakarta Sans", sans-serif',
     sampleLabel: 'Executive Serif',
+    category: 'serif',
+  },
+  {
+    id: 'jetbrains-inter',
+    name: 'JetBrains Mono + Inter',
+    displayFamily: '"JetBrains Mono", monospace',
+    bodyFamily: '"Inter", sans-serif',
+    sampleLabel: 'Mono Editorial',
+    category: 'mono',
+  },
+  {
+    id: 'space-jetbrains',
+    name: 'Space Grotesk + JetBrains Mono',
+    displayFamily: '"Space Grotesk", sans-serif',
+    bodyFamily: '"JetBrains Mono", monospace',
+    sampleLabel: 'Grotesque + Mono',
+    category: 'mono',
   },
 ];
 

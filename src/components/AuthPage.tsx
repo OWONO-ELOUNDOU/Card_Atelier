@@ -1,7 +1,8 @@
 import React, {useEffect, useState} from 'react';
-import {ArrowRight, Eye, EyeOff, Lock, Mail, User as UserIcon} from 'lucide-react';
+import {ArrowRight, Eye, EyeOff, Globe, Lock, Mail, User as UserIcon} from 'lucide-react';
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {CARD_DIMENSIONS, CURATED_PALETTES, STARTER_PRESETS} from '../data/palettes';
+import {useLanguage} from '../i18n/LanguageContext';
 import {
   formatFirebaseAuthError,
   sendPasswordReset,
@@ -30,6 +31,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   onSwitchMode,
 }) => {
   const prefersReducedMotion = useReducedMotion();
+  const {locale, toggleLocale, t} = useLanguage();
   const [fullName, setFullName] = useState('');
   const [businessName, setBusinessName] = useState('');
   const [email, setEmail] = useState('');
@@ -79,7 +81,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
   const handleGoogleAuth = async () => {
     if (cooldownSeconds > 0) {
-      setErrorMsg(`Please wait ${cooldownSeconds}s before trying again.`);
+      setErrorMsg(t.authWaitSeconds(cooldownSeconds));
       return;
     }
     setIsBusy(true);
@@ -102,7 +104,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       return;
     }
     if (cooldownSeconds > 0) {
-      setErrorMsg(`Too many attempts. Please wait ${cooldownSeconds}s before retrying.`);
+      setErrorMsg(t.authWaitSeconds(cooldownSeconds));
       return;
     }
 
@@ -113,20 +115,18 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     try {
       if (mode === 'signup') {
         if (!fullName.trim()) {
-          setErrorMsg('Please enter your full name.');
+          setErrorMsg(t.acctErrFullName);
           setIsBusy(false);
           return;
         }
         if (password.length < 8) {
-          setErrorMsg('Password must contain at least 8 characters.');
+          setErrorMsg(t.acctErrWeakPw);
           setIsBusy(false);
           return;
         }
         await signUpWithEmail(fullName, businessName, email, password);
         setFailedAttempts(0);
-        setInfoMsg(
-          'Account created. Check your inbox for a verification link to enable cloud synchronization.',
-        );
+        setInfoMsg(t.acctSignupSuccess);
       } else {
         await signInWithEmail(email, password);
         setFailedAttempts(0);
@@ -140,11 +140,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
   const handleResetPassword = async () => {
     if (cooldownSeconds > 0) {
-      setErrorMsg(`Please wait ${cooldownSeconds}s before requesting another reset.`);
+      setErrorMsg(t.authWaitSeconds(cooldownSeconds));
       return;
     }
     if (!email.trim()) {
-      setErrorMsg('Enter your email address above to receive password reset instructions.');
+      setErrorMsg(t.acctErrEnterEmailReset);
       return;
     }
     setIsBusy(true);
@@ -152,7 +152,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     setInfoMsg(null);
     try {
       await sendPasswordReset(email);
-      setInfoMsg('Password reset link sent to your email address.');
+      setInfoMsg(t.acctPwResetSent(email.trim()));
     } catch (err) {
       registerFailure(formatFirebaseAuthError(err));
     } finally {
@@ -169,11 +169,21 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             Card Atelier
           </span>
 
-          <div className="flex items-center gap-6 text-sm font-medium">
+          <div className="flex items-center gap-5 text-sm font-medium">
+            <button
+              type="button"
+              onClick={toggleLocale}
+              aria-label={locale === 'en' ? 'Passer en français' : 'Switch to English'}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#DCE0E5] bg-white text-xs font-medium text-[#171A1D] hover:bg-[#F5F7F8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Globe className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{locale === 'en' ? 'FR' : 'EN'}</span>
+            </button>
+
             {(
               [
-                {id: 'signin', label: 'Sign In'},
-                {id: 'signup', label: 'Sign Up'},
+                {id: 'signin', label: t.authSignInTab},
+                {id: 'signup', label: t.authSignUpTab},
               ] as const
             ).map((item) => {
               const active = mode === item.id;
@@ -197,7 +207,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                           ? {duration: 0}
                           : {type: 'spring', stiffness: 420, damping: 34}
                       }
-                      className="absolute left-0 right-0 -bottom-px h-0.5 bg-[#1E2D2A] rounded-full"
+                      className="nav-active-indicator absolute left-0 right-0 -bottom-px h-0.5 bg-[#1E2D2A] rounded-full"
                     />
                   )}
                 </button>
@@ -213,10 +223,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         <div className="lg:col-span-6 flex flex-col gap-6">
           <div className="max-w-lg">
             <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight text-[#171A1D] [text-wrap:balance]">
-              Business Card Design & Print Studio
+              {t.authHeroTitle}
             </h1>
             <p className="mt-3 text-sm sm:text-base text-[#5A626A] leading-relaxed">
-              Create minimalist business cards, upload legacy cards for redesign, manage team variations, and export exact-dimension print sheets with live vCard QR codes.
+              {t.authHeroDesc}
             </p>
           </div>
 
@@ -257,11 +267,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-3 text-xs text-[#5A626A]">
-            <span>EU · US · Japan · Square Formats</span>
+            <span>{t.authHeroFormats}</span>
             <span aria-hidden="true">·</span>
-            <span>300 DPI PNG & Vector SVG</span>
+            <span>{t.authHeroExports}</span>
             <span aria-hidden="true">·</span>
-            <span>Cloud Card Library</span>
+            <span>{t.authHeroLibrary}</span>
           </div>
         </div>
 
@@ -280,7 +290,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               <div className="flex items-center gap-2.5 rounded-lg border border-[#DCE0E5] bg-[#F6F7F8] px-3 py-2 text-xs text-[#3D444B]">
                 <Lock className="w-3.5 h-3.5 text-[#1E2D2A] shrink-0" aria-hidden="true" />
                 <span>
-                  Sign in or create an account to access{' '}
+                  {t.authRedirectPrefix}{' '}
                   <strong className="font-semibold text-[#171A1D]">
                     {ROUTE_LABELS[redirectedFrom]}
                   </strong>
@@ -296,8 +306,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             >
               {(
                 [
-                  {id: 'signin', label: 'Sign In'},
-                  {id: 'signup', label: 'Create Account'},
+                  {id: 'signin', label: t.acctSignIn},
+                  {id: 'signup', label: t.acctCreateAccount},
                 ] as const
               ).map((tab) => {
                 const isSelected = mode === tab.id;
@@ -343,13 +353,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 <div>
                   <h2 className="font-display text-xl font-semibold tracking-tight text-[#171A1D]">
                     {mode === 'signin'
-                      ? 'Sign in to your account'
-                      : 'Create a new account'}
+                      ? t.authSignInHeading
+                      : t.authSignUpHeading}
                   </h2>
                   <p className="mt-1 text-xs text-[#5A626A]">
-                    {mode === 'signin'
-                      ? 'Access your saved and redesigned business cards.'
-                      : 'Set up your profile to create, customize, and sync cards.'}
+                    {mode === 'signin' ? t.authSignInSub : t.authSignUpSub}
                   </p>
                 </div>
 
@@ -373,7 +381,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     <>
                       <label className="flex flex-col gap-1">
                         <span className="text-xs font-medium text-[#3D444B]">
-                          Full Name
+                          {t.acctFullName}
                         </span>
                         <div className="relative">
                           <UserIcon
@@ -387,7 +395,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                             autoComplete="name"
                             value={fullName}
                             onChange={(e) => setFullName(e.target.value)}
-                            placeholder="Hermann Owono"
+                            placeholder={t.acctFullName}
                             className="w-full rounded-lg border border-[#DCE0E5] bg-[#FAFBFD] pl-9 pr-3 py-2.5 text-xs text-[#171A1D] focus:border-[#1E2D2A] focus:bg-white focus:outline-none transition-colors"
                           />
                         </div>
@@ -395,7 +403,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
                       <label className="flex flex-col gap-1">
                         <span className="text-xs font-medium text-[#3D444B]">
-                          Company or Business Name (Optional)
+                          {t.acctCompanyOptional}
                         </span>
                         <input
                           type="text"
@@ -403,7 +411,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                           autoComplete="organization"
                           value={businessName}
                           onChange={(e) => setBusinessName(e.target.value)}
-                          placeholder="Korsa Systems"
+                          placeholder="Studio"
                           className="w-full rounded-lg border border-[#DCE0E5] bg-[#FAFBFD] px-3 py-2.5 text-xs text-[#171A1D] focus:border-[#1E2D2A] focus:bg-white focus:outline-none transition-colors"
                         />
                       </label>
@@ -412,7 +420,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
                   <label className="flex flex-col gap-1">
                     <span className="text-xs font-medium text-[#3D444B]">
-                      Email Address
+                      {t.acctEmailAddress}
                     </span>
                     <div className="relative">
                       <Mail
@@ -435,7 +443,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   <label className="flex flex-col gap-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-medium text-[#3D444B]">
-                        Password
+                        {t.acctPassword}
                       </span>
                       {mode === 'signin' && (
                         <button
@@ -443,7 +451,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                           onClick={handleResetPassword}
                           className="text-[11px] font-medium text-[#5A626A] hover:text-[#171A1D] transition-colors cursor-pointer"
                         >
-                          Forgot password?
+                          {t.acctForgotPw}
                         </button>
                       )}
                     </div>
@@ -463,17 +471,15 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder={
                           mode === 'signup'
-                            ? 'Minimum 8 characters'
-                            : 'Enter your password'
+                            ? t.acctPwPlaceholderSignup
+                            : t.acctPwPlaceholderSignin
                         }
                         className="w-full rounded-lg border border-[#DCE0E5] bg-[#FAFBFD] pl-9 pr-9 py-2.5 text-xs text-[#171A1D] focus:border-[#1E2D2A] focus:bg-white focus:outline-none transition-colors"
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword((prev) => !prev)}
-                        aria-label={
-                          showPassword ? 'Hide password' : 'Show password'
-                        }
+                        aria-label={showPassword ? t.acctHidePw : t.acctShowPw}
                         className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#6B747D] hover:text-[#171A1D] cursor-pointer"
                       >
                         {showPassword ? (
@@ -504,12 +510,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   >
                     <span>
                       {cooldownSeconds > 0
-                        ? `Wait ${cooldownSeconds}s...`
+                        ? t.authWaitSeconds(cooldownSeconds)
                         : isBusy
-                          ? 'Please wait...'
+                          ? t.acctPleaseWait
                           : mode === 'signup'
-                            ? 'Create Account'
-                            : 'Sign In'}
+                            ? t.acctCreateAccount
+                            : t.acctSignIn}
                     </span>
                     <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -518,7 +524,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 {/* Divider */}
                 <div className="flex items-center gap-3 text-[11px] text-[#6B747D]">
                   <div className="h-px flex-1 bg-[#E6E9ED]" />
-                  <span>or continue with</span>
+                  <span>{t.authOrContinueWith}</span>
                   <div className="h-px flex-1 bg-[#E6E9ED]" />
                 </div>
 
@@ -547,31 +553,31 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                       d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
                     />
                   </svg>
-                  <span>Continue with Google</span>
+                  <span>{t.acctContinueGoogle}</span>
                 </button>
 
                 {/* Switch Link */}
                 <p className="text-center text-xs text-[#5A626A] pt-1">
                   {mode === 'signin' ? (
                     <>
-                      Need an account?{' '}
+                      {t.authNeedAccount}{' '}
                       <button
                         type="button"
                         onClick={() => handleTabSwitch('signup')}
                         className="font-semibold text-[#1E2D2A] hover:underline cursor-pointer"
                       >
-                        Sign up
+                        {t.authSignUpLink}
                       </button>
                     </>
                   ) : (
                     <>
-                      Already registered?{' '}
+                      {t.authAlreadyRegistered}{' '}
                       <button
                         type="button"
                         onClick={() => handleTabSwitch('signin')}
                         className="font-semibold text-[#1E2D2A] hover:underline cursor-pointer"
                       >
-                        Sign in
+                        {t.authSignInLink}
                       </button>
                     </>
                   )}

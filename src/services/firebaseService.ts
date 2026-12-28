@@ -38,6 +38,7 @@ import {
 } from '../firebase';
 import {DEFAULT_NFC_CONFIG, MAX_LINK_SHORTCUTS} from '../data/palettes';
 import type {
+  AvatarStyle,
   CardDesignConfig,
   CardLinkShortcut,
   ColorPalette,
@@ -48,6 +49,7 @@ import type {
   UserFeedbackRecord,
   UserProfileData,
 } from '../types/card';
+import {normalizeAvatarStyle} from '../utils/avatarStyle';
 import {
   sanitizeHexColor,
   sanitizeText,
@@ -56,6 +58,7 @@ import {
 
 const knownPersistedCardIds = new Set<string>();
 const knownPersistedLogoIds = new Set<string>();
+const knownPersistedAvatarIds = new Set<string>();
 const inFlightProfileEnsure = new Map<string, Promise<UserProfileData>>();
 const LIBRARY_STORAGE_PREFIX = 'card_atelier_library_v2_';
 const PENDING_BIZ_PREFIX = 'card_atelier_pending_biz_';
@@ -246,6 +249,8 @@ const VALID_FONTS = new Set([
   'playfair-inter',
   'space-dm',
   'merriweather-jakarta',
+  'jetbrains-inter',
+  'space-jetbrains',
 ]);
 const VALID_EMBLEMS = new Set(['aperture', 'prism', 'monolith', 'lattice']);
 const VALID_SHORTCUT_KINDS = new Set<LinkShortcutKind>([
@@ -478,6 +483,7 @@ export async function signOutUser(): Promise<void> {
   const email = auth.currentUser?.email;
   knownPersistedCardIds.clear();
   knownPersistedLogoIds.clear();
+  knownPersistedAvatarIds.clear();
   inFlightProfileEnsure.clear();
   clearUserLocalStorage(uid, email);
   await signOut(auth);
@@ -743,6 +749,9 @@ export async function fetchUserCards(uid: string): Promise<CardDesignConfig[]> {
         subtleGradient: raw.subtleGradient !== false,
         nfcConfig,
         linkShortcuts,
+        ...(raw.avatarStyle && typeof raw.avatarStyle === 'object'
+          ? {avatarStyle: normalizeAvatarStyle(raw.avatarStyle as Partial<AvatarStyle>)}
+          : {}),
       };
     });
 
@@ -795,6 +804,9 @@ export async function saveCardToFirestore(
       card.customPalette,
     );
   }
+  if (card.avatarStyle) {
+    baseFields.avatarStyle = normalizeAvatarStyle(card.avatarStyle);
+  }
 
   try {
     let existsInCloud = knownPersistedCardIds.has(safeId);
@@ -824,6 +836,9 @@ export async function saveCardToFirestore(
       };
       if (baseFields.customPalette) {
         updatePayload.customPalette = baseFields.customPalette;
+      }
+      if (baseFields.avatarStyle) {
+        updatePayload.avatarStyle = baseFields.avatarStyle;
       }
       await updateDoc(docRef, updatePayload);
       knownPersistedCardIds.add(safeId);
@@ -934,6 +949,101 @@ export async function deleteCardLogoFromFirestore(
   }
 }
 
+export async function fetchUserCardAvatars(
+  uid: string,
+): Promise<Map<string, string>> {
+  const path = 'cardAvatars';
+  try {
+    const avatarsQuery = query(
+      collection(db, path),
+      where('ownerId', '==', uid),
+      limit(50),
+    );
+    const snapshot = await getDocs(avatarsQuery);
+    const map = new Map<string, string>();
+    snapshot.docs.forEach((docSnap) => {
+      const raw = docSnap.data();
+      const cardId = sanitizeCardId(String(raw.cardId ?? docSnap.id));
+      const dataUrl = typeof raw.dataUrl === 'string' ? raw.dataUrl : '';
+      if (
+        dataUrl.length >= 30 &&
+        dataUrl.length <= MAX_CLOUD_LOGO_LENGTH &&
+        SAFE_LOGO_DATA_URL_REGEX.test(dataUrl)
+      ) {
+        knownPersistedAvatarIds.add(cardId);
+        map.set(cardId, dataUrl);
+      }
+    });
+    return map;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveCardAvatarToFirestore(
+  uid: string,
+  cardId: string,
+  dataUrl: string,
+): Promise<void> {
+  if (
+    dataUrl.length < 30 ||
+    dataUrl.length > MAX_CLOUD_LOGO_LENGTH ||
+    !SAFE_LOGO_DATA_URL_REGEX.test(dataUrl)
+  ) {
+    throw new Error('Profile portrait exceeds the supported format or size for cloud sync.');
+  }
+
+  const safeId = sanitizeCardId(cardId);
+  const path = `cardAvatars/${safeId}`;
+  const docRef = doc(db, 'cardAvatars', safeId);
+
+  try {
+    let existsInCloud = knownPersistedAvatarIds.has(safeId);
+    if (!existsInCloud) {
+      const snap = await getDoc(docRef);
+      existsInCloud = snap.exists();
+    }
+
+    if (existsInCloud) {
+      await updateDoc(docRef, {
+        dataUrl,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(docRef, {
+        cardId: safeId,
+        ownerId: uid,
+        dataUrl,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    knownPersistedAvatarIds.add(safeId);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteCardAvatarFromFirestore(
+  cardId: string,
+): Promise<void> {
+  const safeId = sanitizeCardId(cardId);
+  const path = `cardAvatars/${safeId}`;
+  const docRef = doc(db, 'cardAvatars', safeId);
+
+  try {
+    if (!knownPersistedAvatarIds.has(safeId)) {
+      const snap = await getDoc(docRef);
+      if (!snap.exists()) {
+        return;
+      }
+    }
+    await deleteDoc(docRef);
+    knownPersistedAvatarIds.delete(safeId);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function deleteCardFromFirestore(cardId: string): Promise<void> {
   const safeId = sanitizeCardId(cardId);
   const path = `cards/${safeId}`;
@@ -947,6 +1057,11 @@ export async function deleteCardFromFirestore(cardId: string): Promise<void> {
     await deleteCardLogoFromFirestore(safeId);
   } catch {
     // Best-effort logo cleanup should not block card deletion confirmation
+  }
+  try {
+    await deleteCardAvatarFromFirestore(safeId);
+  } catch {
+    // Best-effort avatar cleanup should not block card deletion confirmation
   }
 }
 
@@ -1078,7 +1193,7 @@ export async function deleteUserAccount(
 
   // Step 2: Purge all Firestore records owned by the user while auth token is still valid
   if (user.emailVerified) {
-    const ownerCollections = ['cards', 'cardLogos', 'feedback'] as const;
+    const ownerCollections = ['cards', 'cardLogos', 'cardAvatars', 'publicCards', 'feedback'] as const;
     for (const colName of ownerCollections) {
       const colRef = collection(db, colName);
       let hasMore = true;
@@ -1121,6 +1236,7 @@ export async function deleteUserAccount(
   // Step 3: Clear all in-memory tracking & browser-local user data before deleting auth user
   knownPersistedCardIds.clear();
   knownPersistedLogoIds.clear();
+  knownPersistedAvatarIds.clear();
   inFlightProfileEnsure.clear();
   clearUserLocalStorage(user.uid, user.email);
 
@@ -1142,3 +1258,415 @@ export async function deleteUserAccount(
     throw error;
   }
 }
+
+/**
+ * Generates a readable, collision-resistant public shareId slug from a card's name.
+ */
+export function generateShareId(fullName: string): string {
+  const base = fullName
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32);
+  const suffix = Math.random().toString(36).slice(2, 8);
+  return `${base || 'card'}-${suffix}`;
+}
+
+const RESERVED_PUBLIC_SLUGS = new Set([
+  'admin',
+  'api',
+  'app',
+  'signin',
+  'signup',
+  'studio',
+  'redesign',
+  'library',
+  'print',
+  'card',
+  'cards',
+  'public',
+  'account',
+]);
+
+/**
+ * Normalizes a user-chosen public card slug into lowercase URL-safe characters.
+ */
+export function sanitizePublicSlug(rawId: string): string {
+  return rawId
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80);
+}
+
+function sanitizeShareId(rawId: string): string {
+  return sanitizePublicSlug(rawId);
+}
+
+/**
+ * Checks whether a desired public card slug is valid and available without
+ * exposing owner identifiers or document contents.
+ */
+export async function checkPublicSlugAvailable(
+  rawSlug: string,
+  currentShareId?: string,
+): Promise<boolean> {
+  const slug = sanitizePublicSlug(rawSlug);
+  if (slug.length < 3 || slug.length > 80 || RESERVED_PUBLIC_SLUGS.has(slug)) {
+    return false;
+  }
+  if (currentShareId && slug === sanitizePublicSlug(currentShareId)) {
+    return true;
+  }
+  try {
+    const snap = await getDoc(doc(db, 'publicCards', slug));
+    return !snap.exists();
+  } catch {
+    return false;
+  }
+}
+
+function mapRawToPublicCard(
+  shareId: string,
+  raw: Record<string, unknown>,
+): CardDesignConfig {
+  const updatedTs =
+    raw.updatedAt instanceof Timestamp
+      ? raw.updatedAt.toDate().toISOString()
+      : new Date().toISOString();
+  const publishedTs =
+    raw.publishedAt instanceof Timestamp
+      ? raw.publishedAt.toDate().toISOString()
+      : updatedTs;
+
+  const rawData =
+    raw.data && typeof raw.data === 'object'
+      ? (raw.data as Record<string, unknown>)
+      : {};
+  const rawPalette = raw.customPalette as Partial<ColorPalette> | undefined;
+  const sanitizedCustomPalette: ColorPalette | undefined = rawPalette
+    ? {
+        id: sanitizeText(String(rawPalette.id ?? 'custom'), 40),
+        name: sanitizeText(String(rawPalette.name ?? 'Custom Palette'), 60),
+        description: sanitizeText(String(rawPalette.description ?? ''), 140),
+        primary: sanitizeHexColor(String(rawPalette.primary ?? '#1E2D2A'), '#1E2D2A'),
+        secondary: sanitizeHexColor(String(rawPalette.secondary ?? '#5D7D74'), '#5D7D74'),
+        mutedText: sanitizeHexColor(String(rawPalette.mutedText ?? '#51605C'), '#51605C'),
+        gradientStart: sanitizeHexColor(String(rawPalette.gradientStart ?? '#FCFDFC'), '#FCFDFC'),
+        gradientEnd: sanitizeHexColor(String(rawPalette.gradientEnd ?? '#EDF2EF'), '#EDF2EF'),
+        borderColor: sanitizeHexColor(String(rawPalette.borderColor ?? '#D6E0DC'), '#D6E0DC'),
+        backGradientStart: sanitizeHexColor(String(rawPalette.backGradientStart ?? '#1E2D2A'), '#1E2D2A'),
+        backGradientEnd: sanitizeHexColor(String(rawPalette.backGradientEnd ?? '#2A3F3A'), '#2A3F3A'),
+        backText: sanitizeHexColor(String(rawPalette.backText ?? '#F4F7F5'), '#F4F7F5'),
+        backMutedText: sanitizeHexColor(String(rawPalette.backMutedText ?? '#ADC2BB'), '#ADC2BB'),
+        contrastRatio: sanitizeText(String(rawPalette.contrastRatio ?? '12.0:1'), 16),
+        ...(typeof rawPalette.isDarkFront === 'boolean'
+          ? {isDarkFront: rawPalette.isDarkFront}
+          : {}),
+      }
+    : undefined;
+
+  const dimensionId = VALID_DIMENSIONS.has(String(raw.dimensionId))
+    ? String(raw.dimensionId)
+    : 'eu-standard';
+  const layoutId = VALID_LAYOUTS.has(String(raw.layoutId))
+    ? (raw.layoutId as CardDesignConfig['layoutId'])
+    : 'minimal-split';
+  const fontPairingId = VALID_FONTS.has(String(raw.fontPairingId))
+    ? (raw.fontPairingId as CardDesignConfig['fontPairingId'])
+    : 'jakarta-dm';
+  const emblemId = VALID_EMBLEMS.has(String(raw.emblemId))
+    ? (raw.emblemId as CardDesignConfig['emblemId'])
+    : 'aperture';
+  const logoDataUrl =
+    typeof raw.logoDataUrl === 'string' &&
+    raw.logoDataUrl.length >= 30 &&
+    raw.logoDataUrl.length <= MAX_CLOUD_LOGO_LENGTH &&
+    SAFE_LOGO_DATA_URL_REGEX.test(raw.logoDataUrl)
+      ? raw.logoDataUrl
+      : undefined;
+  const avatarDataUrl =
+    typeof raw.avatarDataUrl === 'string' &&
+    raw.avatarDataUrl.length >= 30 &&
+    raw.avatarDataUrl.length <= MAX_CLOUD_LOGO_LENGTH &&
+    SAFE_LOGO_DATA_URL_REGEX.test(raw.avatarDataUrl)
+      ? raw.avatarDataUrl
+      : undefined;
+  const avatarStyle =
+    raw.avatarStyle && typeof raw.avatarStyle === 'object'
+      ? normalizeAvatarStyle(raw.avatarStyle as Partial<AvatarStyle>)
+      : undefined;
+
+  return {
+    id: sanitizeCardId(String(raw.cardId ?? shareId)),
+    title: sanitizeText(String(rawData.fullName ?? 'Digital Card'), 100),
+    sourceType: 'created',
+    createdAt: publishedTs,
+    updatedAt: updatedTs,
+    data: {
+      fullName: sanitizeText(String(rawData.fullName ?? ''), 60),
+      primaryRole: sanitizeText(String(rawData.primaryRole ?? ''), 60),
+      secondaryRole: sanitizeText(String(rawData.secondaryRole ?? ''), 60),
+      companyName: sanitizeText(String(rawData.companyName ?? ''), 50),
+      companyTagline: sanitizeText(String(rawData.companyTagline ?? ''), 70),
+      phone: sanitizeText(String(rawData.phone ?? ''), 50),
+      email: sanitizeText(String(rawData.email ?? ''), 80),
+      location: sanitizeText(String(rawData.location ?? ''), 60),
+      website: sanitizeText(String(rawData.website ?? ''), 80),
+    },
+    paletteId: sanitizeText(String(raw.paletteId ?? 'slate-sage'), 40),
+    useCustomPalette: Boolean(raw.useCustomPalette),
+    customPalette: sanitizedCustomPalette,
+    dimensionId,
+    layoutId,
+    fontPairingId,
+    emblemId,
+    customLogoDataUrl: logoDataUrl,
+    customAvatarDataUrl: avatarDataUrl,
+    ...(avatarStyle ? {avatarStyle} : {}),
+    backVariant: raw.backVariant === 'tonal' ? 'tonal' : 'inverse',
+    includeQrOnBack: raw.includeQrOnBack !== false,
+    qrMode: raw.qrMode === 'website' ? 'website' : 'vcard',
+    subtleGradient: raw.subtleGradient !== false,
+    nfcConfig: normalizeNfcConfigForFirestore(
+      raw.nfcConfig && typeof raw.nfcConfig === 'object'
+        ? (raw.nfcConfig as Partial<NfcConfig>)
+        : undefined,
+    ),
+    linkShortcuts: normalizeLinkShortcutsForFirestore(
+      Array.isArray(raw.linkShortcuts)
+        ? (raw.linkShortcuts as CardLinkShortcut[])
+        : undefined,
+    ),
+  };
+}
+
+/**
+ * Loads a single published digital business card by exact shareId (no auth required).
+ */
+export async function fetchPublicCardByShareId(
+  shareId: string,
+): Promise<CardDesignConfig | null> {
+  const safeShareId = sanitizeShareId(shareId);
+  if (safeShareId.length < 3 || safeShareId.length > 80) {
+    return null;
+  }
+  const path = `publicCards/${safeShareId}`;
+  try {
+    const snap = await getDoc(doc(db, 'publicCards', safeShareId));
+    if (!snap.exists()) {
+      return null;
+    }
+    return mapRawToPublicCard(safeShareId, snap.data() as Record<string, unknown>);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+/**
+ * Returns a map of `cardId -> shareId` for all public cards owned by the signed-in user.
+ */
+export async function fetchUserPublicCardLinks(
+  uid: string,
+): Promise<Map<string, string>> {
+  const path = 'publicCards';
+  try {
+    const q = query(
+      collection(db, path),
+      where('ownerId', '==', uid),
+      limit(50),
+    );
+    const snapshot = await getDocs(q);
+    const map = new Map<string, string>();
+    snapshot.docs.forEach((docSnap) => {
+      const raw = docSnap.data();
+      const cardId = typeof raw.cardId === 'string' ? sanitizeCardId(raw.cardId) : '';
+      const shareId = sanitizeShareId(String(raw.shareId ?? docSnap.id));
+      if (cardId && shareId.length >= 3) {
+        map.set(cardId, shareId);
+      }
+    });
+    return map;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+/**
+ * Publishes, updates, or migrates an opt-in public digital business card snapshot
+ * under `/publicCards/{shareId}`. When renaming a slug, creates the new doc before
+ * removing the old doc so the live link never breaks on failure.
+ */
+export async function publishPublicCard(
+  uid: string,
+  card: CardDesignConfig,
+  existingShareId?: string,
+  desiredSlug?: string,
+): Promise<string> {
+  const safeCardId = sanitizeCardId(card.id);
+  const sanitizedExisting = existingShareId
+    ? sanitizeShareId(existingShareId)
+    : undefined;
+  const hasDesiredSlug =
+    typeof desiredSlug === 'string' && desiredSlug.trim().length > 0;
+  const safeShareId = hasDesiredSlug
+    ? sanitizeShareId(desiredSlug)
+    : sanitizedExisting || generateShareId(card.data.fullName || card.title);
+
+  if (
+    safeShareId.length < 3 ||
+    safeShareId.length > 80 ||
+    RESERVED_PUBLIC_SLUGS.has(safeShareId)
+  ) {
+    throw new Error('SLUG_INVALID');
+  }
+
+  const isRenaming = Boolean(
+    sanitizedExisting && sanitizedExisting !== safeShareId,
+  );
+
+  const path = `publicCards/${safeShareId}`;
+  const docRef = doc(db, 'publicCards', safeShareId);
+
+  const safeLogo =
+    card.customLogoDataUrl &&
+    card.customLogoDataUrl.length >= 30 &&
+    card.customLogoDataUrl.length <= MAX_CLOUD_LOGO_LENGTH &&
+    SAFE_LOGO_DATA_URL_REGEX.test(card.customLogoDataUrl)
+      ? card.customLogoDataUrl
+      : undefined;
+
+  const safeAvatar =
+    card.customAvatarDataUrl &&
+    card.customAvatarDataUrl.length >= 30 &&
+    card.customAvatarDataUrl.length <= MAX_CLOUD_LOGO_LENGTH &&
+    SAFE_LOGO_DATA_URL_REGEX.test(card.customAvatarDataUrl)
+      ? card.customAvatarDataUrl
+      : undefined;
+
+  const safeAvatarStyle = card.avatarStyle
+    ? normalizeAvatarStyle(card.avatarStyle)
+    : undefined;
+
+  const baseFields: Record<string, unknown> = {
+    shareId: safeShareId,
+    cardId: safeCardId,
+    ownerId: uid,
+    data: normalizeCardDataForFirestore(card),
+    paletteId: sanitizeText(card.paletteId, 40),
+    useCustomPalette: Boolean(card.useCustomPalette),
+    dimensionId: card.dimensionId,
+    layoutId: card.layoutId,
+    fontPairingId: card.fontPairingId,
+    emblemId: card.emblemId,
+    backVariant: card.backVariant,
+    includeQrOnBack: Boolean(card.includeQrOnBack),
+    qrMode: card.qrMode,
+    subtleGradient: Boolean(card.subtleGradient),
+    nfcConfig: normalizeNfcConfigForFirestore(card.nfcConfig),
+    linkShortcuts: normalizeLinkShortcutsForFirestore(card.linkShortcuts),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (card.useCustomPalette && card.customPalette) {
+    baseFields.customPalette = normalizeCustomPaletteForFirestore(card.customPalette);
+  }
+  if (safeLogo) {
+    baseFields.logoDataUrl = safeLogo;
+  }
+  if (safeAvatar) {
+    baseFields.avatarDataUrl = safeAvatar;
+  }
+  if (safeAvatarStyle) {
+    baseFields.avatarStyle = safeAvatarStyle;
+  }
+
+  try {
+    const existingSnap = await getDoc(docRef);
+    if (existingSnap.exists()) {
+      if (isRenaming || (!sanitizedExisting && hasDesiredSlug)) {
+        throw new Error('SLUG_TAKEN');
+      }
+      const existingData = existingSnap.data();
+      const updatePayload: Record<string, unknown> = {
+        data: baseFields.data,
+        paletteId: baseFields.paletteId,
+        useCustomPalette: baseFields.useCustomPalette,
+        dimensionId: baseFields.dimensionId,
+        layoutId: baseFields.layoutId,
+        fontPairingId: baseFields.fontPairingId,
+        emblemId: baseFields.emblemId,
+        backVariant: baseFields.backVariant,
+        includeQrOnBack: baseFields.includeQrOnBack,
+        qrMode: baseFields.qrMode,
+        subtleGradient: baseFields.subtleGradient,
+        nfcConfig: baseFields.nfcConfig,
+        linkShortcuts: baseFields.linkShortcuts,
+        updatedAt: serverTimestamp(),
+      };
+      if (baseFields.customPalette) {
+        updatePayload.customPalette = baseFields.customPalette;
+      } else if ('customPalette' in existingData) {
+        updatePayload.customPalette = deleteField();
+      }
+      if (safeLogo) {
+        updatePayload.logoDataUrl = safeLogo;
+      } else if ('logoDataUrl' in existingData) {
+        updatePayload.logoDataUrl = deleteField();
+      }
+      if (safeAvatar) {
+        updatePayload.avatarDataUrl = safeAvatar;
+      } else if ('avatarDataUrl' in existingData) {
+        updatePayload.avatarDataUrl = deleteField();
+      }
+      if (safeAvatarStyle) {
+        updatePayload.avatarStyle = safeAvatarStyle;
+      }
+      await updateDoc(docRef, updatePayload);
+    } else {
+      await setDoc(docRef, {
+        ...baseFields,
+        publishedAt: serverTimestamp(),
+      });
+    }
+
+    if (isRenaming && sanitizedExisting) {
+      try {
+        await deleteDoc(doc(db, 'publicCards', sanitizedExisting));
+      } catch {
+        // Best-effort removal of previous slug once the new slug is safely live
+      }
+    }
+
+    return safeShareId;
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message === 'SLUG_TAKEN' || error.message === 'SLUG_INVALID')
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * Removes a published digital business card from `/publicCards/{shareId}`.
+ */
+export async function unpublishPublicCard(shareId: string): Promise<void> {
+  const safeShareId = sanitizeShareId(shareId);
+  if (safeShareId.length < 3 || safeShareId.length > 80) return;
+  const path = `publicCards/${safeShareId}`;
+  try {
+    await deleteDoc(doc(db, 'publicCards', safeShareId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+

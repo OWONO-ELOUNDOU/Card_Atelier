@@ -260,6 +260,102 @@ export async function optimizeLogoImageFile(file: File): Promise<string> {
   });
 }
 
+function renderCroppedAvatar(
+  img: HTMLImageElement,
+  size: number,
+  mimeType: 'image/webp' | 'image/jpeg',
+  quality: number,
+): string {
+  const natW = img.naturalWidth;
+  const natH = img.naturalHeight;
+  const side = Math.min(natW, natH);
+  const srcX = Math.max(0, (natW - side) / 2);
+  // Bias slightly toward the upper third on vertical portraits so faces stay centered
+  const srcY = natH > natW ? Math.max(0, (natH - side) * 0.22) : Math.max(0, (natH - side) / 2);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Canvas context unavailable.');
+  }
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, size, size);
+  ctx.drawImage(img, srcX, srcY, side, side, 0, 0, size, size);
+  return canvas.toDataURL(mimeType, quality);
+}
+
+/**
+ * Validates magic bytes, applies a portrait-friendly square crop, resizes to at most 280×280,
+ * and encodes a compact WebP (or JPEG fallback) data URL capped for safe cloud sync.
+ */
+export async function optimizeAvatarImageFile(file: File): Promise<string> {
+  const validHeader = await verifyImageMagicBytes(file);
+  if (!validHeader) {
+    throw new Error('The selected file is not a valid PNG, JPG, or WebP image.');
+  }
+
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('Failed to decode portrait image.'));
+    };
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      if (img.naturalWidth <= 0 || img.naturalHeight <= 0) {
+        reject(new Error('Portrait image has invalid dimensions.'));
+        return;
+      }
+
+      try {
+        const attempts: Array<{size: number; quality: number}> = [
+          {size: 280, quality: 0.86},
+          {size: 280, quality: 0.74},
+          {size: 256, quality: 0.78},
+          {size: 256, quality: 0.64},
+          {size: 224, quality: 0.62},
+          {size: 192, quality: 0.58},
+        ];
+
+        for (const attempt of attempts) {
+          const webpUrl = renderCroppedAvatar(img, attempt.size, 'image/webp', attempt.quality);
+          if (
+            webpUrl.startsWith('data:image/webp;base64,') &&
+            webpUrl.length <= MAX_LOGO_DATA_URL_LENGTH
+          ) {
+            resolve(webpUrl);
+            return;
+          }
+        }
+
+        // JPEG fallback for browsers without WebP canvas encoding support
+        for (const attempt of attempts) {
+          const jpegUrl = renderCroppedAvatar(img, attempt.size, 'image/jpeg', attempt.quality);
+          if (
+            jpegUrl.startsWith('data:image/jpeg;base64,') &&
+            jpegUrl.length <= MAX_LOGO_DATA_URL_LENGTH
+          ) {
+            resolve(jpegUrl);
+            return;
+          }
+        }
+
+        reject(
+          new Error(
+            'This portrait photo could not be compressed safely. Please choose a smaller image.',
+          ),
+        );
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error('Failed to optimize portrait image.'));
+      }
+    };
+    img.src = objectUrl;
+  });
+}
+
 /**
  * Reads an uploaded card image file in-browser, extracts dominant colors via HTML5 Canvas,
  * and synthesizes a softer, desaturated harmonious redesign palette.

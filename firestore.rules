@@ -171,6 +171,16 @@ service cloud.firestore {
         && nfc.showBadgeOnBack is bool;
     }
 
+    function isValidAvatarStyle(style) {
+      return style is map
+        && style.keys().hasAll(['shape', 'borderStyle', 'borderWidth', 'borderColorMode'])
+        && style.keys().hasOnly(['shape', 'borderStyle', 'borderWidth', 'borderColorMode'])
+        && style.shape in ['circle', 'rounded', 'square']
+        && style.borderStyle in ['none', 'solid', 'ring', 'double']
+        && style.borderWidth in [1, 2, 3]
+        && style.borderColorMode in ['accent', 'primary', 'border', 'light'];
+    }
+
     function isValidCard(data, cardId) {
       return data.keys().hasAll([
           'id',
@@ -210,6 +220,7 @@ service cloud.firestore {
           'subtleGradient',
           'nfcConfig',
           'linkShortcuts',
+          'avatarStyle',
           'createdAt',
           'updatedAt'
         ])
@@ -225,7 +236,7 @@ service cloud.firestore {
         && (!('customPalette' in data) || isValidCustomPaletteMap(data.customPalette))
         && data.dimensionId in ['eu-standard', 'us-standard', 'jp-standard', 'square-modern']
         && data.layoutId in ['minimal-split', 'architectural', 'centered-editorial', 'executive-column']
-        && data.fontPairingId in ['jakarta-dm', 'outfit-jakarta', 'cormorant-dm', 'playfair-inter', 'space-dm', 'merriweather-jakarta']
+        && data.fontPairingId in ['jakarta-dm', 'outfit-jakarta', 'cormorant-dm', 'playfair-inter', 'space-dm', 'merriweather-jakarta', 'jetbrains-inter', 'space-jetbrains']
         && data.emblemId in ['aperture', 'prism', 'monolith', 'lattice']
         && data.backVariant in ['inverse', 'tonal']
         && data.includeQrOnBack is bool
@@ -233,6 +244,7 @@ service cloud.firestore {
         && data.subtleGradient is bool
         && (!('nfcConfig' in data) || isValidNfcConfig(data.nfcConfig))
         && (!('linkShortcuts' in data) || isValidLinkShortcutsList(data.linkShortcuts))
+        && (!('avatarStyle' in data) || isValidAvatarStyle(data.avatarStyle))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -286,6 +298,92 @@ service cloud.firestore {
         && data.dataUrl.size() >= 30
         && data.dataUrl.size() <= 90000
         && data.dataUrl.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$')
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidShareId(shareId) {
+      return shareId is string
+        && shareId.size() >= 3
+        && shareId.size() <= 80
+        && shareId.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidPublicCard(data, shareId) {
+      return data.keys().hasAll([
+          'shareId',
+          'cardId',
+          'ownerId',
+          'data',
+          'paletteId',
+          'useCustomPalette',
+          'dimensionId',
+          'layoutId',
+          'fontPairingId',
+          'emblemId',
+          'backVariant',
+          'includeQrOnBack',
+          'qrMode',
+          'subtleGradient',
+          'publishedAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'shareId',
+          'cardId',
+          'ownerId',
+          'data',
+          'paletteId',
+          'useCustomPalette',
+          'customPalette',
+          'dimensionId',
+          'layoutId',
+          'fontPairingId',
+          'emblemId',
+          'backVariant',
+          'includeQrOnBack',
+          'qrMode',
+          'subtleGradient',
+          'nfcConfig',
+          'linkShortcuts',
+          'logoDataUrl',
+          'avatarDataUrl',
+          'avatarStyle',
+          'publishedAt',
+          'updatedAt'
+        ])
+        && isValidShareId(data.shareId)
+        && data.shareId == shareId
+        && isValidId(data.cardId)
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidCardDataMap(data.data)
+        && data.paletteId is string && data.paletteId.size() <= 40
+        && data.useCustomPalette is bool
+        && (!('customPalette' in data) || isValidCustomPaletteMap(data.customPalette))
+        && data.dimensionId in ['eu-standard', 'us-standard', 'jp-standard', 'square-modern']
+        && data.layoutId in ['minimal-split', 'architectural', 'centered-editorial', 'executive-column']
+        && data.fontPairingId in ['jakarta-dm', 'outfit-jakarta', 'cormorant-dm', 'playfair-inter', 'space-dm', 'merriweather-jakarta', 'jetbrains-inter', 'space-jetbrains']
+        && data.emblemId in ['aperture', 'prism', 'monolith', 'lattice']
+        && data.backVariant in ['inverse', 'tonal']
+        && data.includeQrOnBack is bool
+        && data.qrMode in ['vcard', 'website']
+        && data.subtleGradient is bool
+        && (!('nfcConfig' in data) || isValidNfcConfig(data.nfcConfig))
+        && (!('linkShortcuts' in data) || isValidLinkShortcutsList(data.linkShortcuts))
+        && (!('logoDataUrl' in data) || (
+          data.logoDataUrl is string
+          && data.logoDataUrl.size() >= 30
+          && data.logoDataUrl.size() <= 90000
+          && data.logoDataUrl.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$')
+        ))
+        && (!('avatarDataUrl' in data) || (
+          data.avatarDataUrl is string
+          && data.avatarDataUrl.size() >= 30
+          && data.avatarDataUrl.size() <= 90000
+          && data.avatarDataUrl.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$')
+        ))
+        && (!('avatarStyle' in data) || isValidAvatarStyle(data.avatarStyle))
+        && data.publishedAt is timestamp
         && data.updatedAt is timestamp;
     }
 
@@ -352,6 +450,7 @@ service cloud.firestore {
           'subtleGradient',
           'nfcConfig',
           'linkShortcuts',
+          'avatarStyle',
           'updatedAt'
         ]);
       allow delete: if isValidId(cardId)
@@ -361,6 +460,30 @@ service cloud.firestore {
 
     // Optimized Custom Card Logos (Stored separately from hot card documents)
     match /cardLogos/{cardId} {
+      allow get: if isValidId(cardId)
+        && isSignedIn()
+        && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn()
+        && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(cardId)
+        && isVerifiedUser()
+        && isValidCardLogo(incoming(), cardId)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(cardId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid
+        && isValidCardLogo(incoming(), cardId)
+        && incoming().cardId == existing().cardId
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['dataUrl', 'updatedAt']);
+      allow delete: if isValidId(cardId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // Optimized Custom Profile Portraits (Stored separately from hot card documents)
+    match /cardAvatars/{cardId} {
       allow get: if isValidId(cardId)
         && isSignedIn()
         && (resource == null || existing().ownerId == request.auth.uid);
@@ -396,6 +519,50 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isValidId(feedbackId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // Opt-in Public Digital Business Cards (get by exact shareId; owner-only list/write/delete)
+    match /publicCards/{shareId} {
+      allow get: if isValidShareId(shareId);
+      allow list: if isSignedIn()
+        && existing().ownerId == request.auth.uid;
+      allow create: if isValidShareId(shareId)
+        && isVerifiedUser()
+        && isValidPublicCard(incoming(), shareId)
+        && incoming().publishedAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidShareId(shareId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid
+        && isValidPublicCard(incoming(), shareId)
+        && incoming().shareId == existing().shareId
+        && incoming().cardId == existing().cardId
+        && incoming().ownerId == existing().ownerId
+        && incoming().publishedAt == existing().publishedAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'data',
+          'paletteId',
+          'useCustomPalette',
+          'customPalette',
+          'dimensionId',
+          'layoutId',
+          'fontPairingId',
+          'emblemId',
+          'backVariant',
+          'includeQrOnBack',
+          'qrMode',
+          'subtleGradient',
+          'nfcConfig',
+          'linkShortcuts',
+          'logoDataUrl',
+          'avatarDataUrl',
+          'avatarStyle',
+          'updatedAt'
+        ]);
+      allow delete: if isValidShareId(shareId)
         && isVerifiedUser()
         && existing().ownerId == request.auth.uid;
     }

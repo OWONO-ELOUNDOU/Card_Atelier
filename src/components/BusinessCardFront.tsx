@@ -8,6 +8,8 @@ import type {
   ColorPalette,
 } from '../types/card';
 import {BrandMark} from './BrandMark';
+import {CardAvatar} from './CardAvatar';
+import {isSafeRasterDataUrl} from '../utils/sanitization';
 
 interface BusinessCardFrontProps {
   config: CardDesignConfig;
@@ -38,10 +40,11 @@ export const BusinessCardFront: React.FC<BusinessCardFrontProps> = React.memo(({
     : palette.gradientStart;
 
   const isSquare = dimension.id === 'square-modern';
+  const hasAvatar = isSafeRasterDataUrl(config.customAvatarDataUrl);
 
   return (
     <div
-      className={`relative w-full overflow-hidden select-none ${className}`}
+      className={`card-canvas-isolated relative w-full overflow-hidden select-none ${className}`}
       style={{
         aspectRatio: `${dimension.widthMm} / ${dimension.heightMm}`,
         background: cardBackground,
@@ -82,25 +85,36 @@ export const BusinessCardFront: React.FC<BusinessCardFrontProps> = React.memo(({
       {config.layoutId === 'minimal-split' && (
         <div className="relative z-10 flex h-full flex-col justify-between p-[7.5%]">
           <div className="flex items-start justify-between gap-4">
-            <div className="min-w-0">
-              <h2
-                className="text-[clamp(1rem,2.2vw,1.42rem)] font-semibold tracking-tight leading-tight truncate"
-                style={{color: palette.primary, fontFamily: fontPair.displayFamily}}
-              >
-                {data.fullName || 'Your Name'}
-              </h2>
-              <div
-                className="mt-1.5 flex flex-col gap-0.5 text-[clamp(0.65rem,1.2vw,0.8rem)] leading-snug"
-                style={{color: palette.mutedText}}
-              >
-                {data.primaryRole && (
-                  <span className="font-medium truncate" style={{color: palette.secondary}}>
-                    {data.primaryRole}
-                  </span>
-                )}
-                {data.secondaryRole && (
-                  <span className="truncate">{data.secondaryRole}</span>
-                )}
+            <div className="flex items-center gap-[3.5%] min-w-0 flex-1">
+              {hasAvatar && (
+                <CardAvatar
+                  src={config.customAvatarDataUrl}
+                  avatarStyle={config.avatarStyle}
+                  palette={palette}
+                  alt={data.fullName || 'Profile portrait'}
+                  className={isSquare ? 'w-[22%]' : 'w-[18%]'}
+                />
+              )}
+              <div className="min-w-0">
+                <h2
+                  className="text-[clamp(1rem,2.2vw,1.42rem)] font-semibold tracking-tight leading-tight truncate"
+                  style={{color: palette.primary, fontFamily: fontPair.displayFamily}}
+                >
+                  {data.fullName || 'Your Name'}
+                </h2>
+                <div
+                  className="mt-1.5 flex flex-col gap-0.5 text-[clamp(0.65rem,1.2vw,0.8rem)] leading-snug"
+                  style={{color: palette.mutedText}}
+                >
+                  {data.primaryRole && (
+                    <span className="font-medium truncate" style={{color: palette.secondary}}>
+                      {data.primaryRole}
+                    </span>
+                  )}
+                  {data.secondaryRole && (
+                    <span className="truncate">{data.secondaryRole}</span>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -210,27 +224,38 @@ export const BusinessCardFront: React.FC<BusinessCardFrontProps> = React.memo(({
           <div className="flex flex-col gap-3">
             <div className="w-full h-px" style={{backgroundColor: palette.borderColor}} />
             <div className="flex items-end justify-between gap-4">
-              <div className="min-w-0">
-                <h2
-                  className="text-[clamp(0.95rem,2vw,1.32rem)] font-semibold tracking-tight leading-tight truncate"
-                  style={{color: palette.primary, fontFamily: fontPair.displayFamily}}
-                >
-                  {data.fullName || 'Your Name'}
-                </h2>
-                <p
-                  className="mt-1 text-[clamp(0.62rem,1.1vw,0.76rem)] font-medium truncate"
-                  style={{color: palette.secondary}}
-                >
-                  {data.primaryRole}
-                </p>
-                {data.secondaryRole && (
-                  <p
-                    className="text-[clamp(0.58rem,1vw,0.7rem)] truncate"
-                    style={{color: palette.mutedText}}
-                  >
-                    {data.secondaryRole}
-                  </p>
+              <div className="flex items-center gap-[4%] min-w-0 flex-1">
+                {hasAvatar && (
+                  <CardAvatar
+                    src={config.customAvatarDataUrl}
+                    avatarStyle={config.avatarStyle}
+                    palette={palette}
+                    alt={data.fullName || 'Profile portrait'}
+                    className={isSquare ? 'w-[24%]' : 'w-[21%]'}
+                  />
                 )}
+                <div className="min-w-0">
+                  <h2
+                    className="text-[clamp(0.95rem,2vw,1.32rem)] font-semibold tracking-tight leading-tight truncate"
+                    style={{color: palette.primary, fontFamily: fontPair.displayFamily}}
+                  >
+                    {data.fullName || 'Your Name'}
+                  </h2>
+                  <p
+                    className="mt-1 text-[clamp(0.62rem,1.1vw,0.76rem)] font-medium truncate"
+                    style={{color: palette.secondary}}
+                  >
+                    {data.primaryRole}
+                  </p>
+                  {data.secondaryRole && (
+                    <p
+                      className="text-[clamp(0.58rem,1vw,0.7rem)] truncate"
+                      style={{color: palette.mutedText}}
+                    >
+                      {data.secondaryRole}
+                    </p>
+                  )}
+                </div>
               </div>
 
               <div className="flex flex-col items-end gap-1 text-[clamp(0.56rem,0.98vw,0.7rem)] text-right shrink-0 max-w-[52%]">
@@ -279,15 +304,24 @@ export const BusinessCardFront: React.FC<BusinessCardFrontProps> = React.memo(({
             </span>
           </div>
 
-          <div className="min-w-0 max-w-full">
+          <div className="min-w-0 max-w-full flex flex-col items-center">
+            {hasAvatar && (
+              <CardAvatar
+                src={config.customAvatarDataUrl}
+                avatarStyle={config.avatarStyle}
+                palette={palette}
+                alt={data.fullName || 'Profile portrait'}
+                className={isSquare ? 'w-[18%] mb-2' : 'w-[13.5%] mb-1.5'}
+              />
+            )}
             <h2
-              className="text-[clamp(1rem,2.1vw,1.38rem)] font-semibold tracking-tight leading-tight truncate"
+              className="text-[clamp(1rem,2.1vw,1.38rem)] font-semibold tracking-tight leading-tight truncate max-w-full"
               style={{color: palette.primary, fontFamily: fontPair.displayFamily}}
             >
               {data.fullName || 'Your Name'}
             </h2>
             <p
-              className="mt-1 text-[clamp(0.62rem,1.1vw,0.76rem)] font-medium truncate"
+              className="mt-1 text-[clamp(0.62rem,1.1vw,0.76rem)] font-medium truncate max-w-full"
               style={{color: palette.secondary}}
             >
               {[data.primaryRole, data.secondaryRole].filter(Boolean).join(' · ')}
@@ -330,22 +364,31 @@ export const BusinessCardFront: React.FC<BusinessCardFrontProps> = React.memo(({
               </span>
             </div>
 
-            <div className="min-w-0">
+            <div className="min-w-0 flex flex-col items-start">
+              {hasAvatar && (
+                <CardAvatar
+                  src={config.customAvatarDataUrl}
+                  avatarStyle={config.avatarStyle}
+                  palette={palette}
+                  alt={data.fullName || 'Profile portrait'}
+                  className={isSquare ? 'w-[30%] mb-2' : 'w-[28%] mb-2'}
+                />
+              )}
               <h2
-                className="text-[clamp(0.95rem,1.9vw,1.3rem)] font-semibold tracking-tight leading-tight truncate"
+                className="text-[clamp(0.95rem,1.9vw,1.3rem)] font-semibold tracking-tight leading-tight truncate max-w-full"
                 style={{color: palette.primary, fontFamily: fontPair.displayFamily}}
               >
                 {data.fullName || 'Your Name'}
               </h2>
               <p
-                className="mt-1 text-[clamp(0.6rem,1.05vw,0.74rem)] font-medium truncate"
+                className="mt-1 text-[clamp(0.6rem,1.05vw,0.74rem)] font-medium truncate max-w-full"
                 style={{color: palette.secondary}}
               >
                 {data.primaryRole}
               </p>
               {data.secondaryRole && (
                 <p
-                  className="text-[clamp(0.56rem,0.95vw,0.68rem)] truncate"
+                  className="text-[clamp(0.56rem,0.95vw,0.68rem)] truncate max-w-full"
                   style={{color: palette.mutedText}}
                 >
                   {data.secondaryRole}

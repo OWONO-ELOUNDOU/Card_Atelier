@@ -90,7 +90,9 @@
             "cormorant-dm",
             "playfair-inter",
             "space-dm",
-            "merriweather-jakarta"
+            "merriweather-jakarta",
+            "jetbrains-inter",
+            "space-jetbrains"
           ]
         },
         "emblemId": {
@@ -173,6 +175,28 @@
             },
             "required": ["id", "label", "url", "kind"]
           }
+        },
+        "avatarStyle": {
+          "type": "object",
+          "properties": {
+            "shape": {
+              "type": "string",
+              "enum": ["circle", "rounded", "square"]
+            },
+            "borderStyle": {
+              "type": "string",
+              "enum": ["none", "solid", "ring", "double"]
+            },
+            "borderWidth": {
+              "type": "integer",
+              "enum": [1, 2, 3]
+            },
+            "borderColorMode": {
+              "type": "string",
+              "enum": ["accent", "primary", "border", "light"]
+            }
+          },
+          "required": ["shape", "borderStyle", "borderWidth", "borderColorMode"]
         },
         "createdAt": {
           "type": "string",
@@ -283,6 +307,171 @@
         }
       },
       "required": ["cardId", "ownerId", "dataUrl", "updatedAt"]
+    },
+    "CardAvatar": {
+      "title": "CardAvatar",
+      "description": "Optimized custom profile portrait stored separately from hot card documents to minimize Firestore write overhead.",
+      "type": "object",
+      "properties": {
+        "cardId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 30,
+          "maxLength": 90000,
+          "pattern": "^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["cardId", "ownerId", "dataUrl", "updatedAt"]
+    },
+    "PublicCard": {
+      "title": "PublicCard",
+      "description": "Opt-in public digital business card snapshot readable by exact shareId for NFC taps and QR scans.",
+      "type": "object",
+      "properties": {
+        "shareId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "cardId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "paletteId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "useCustomPalette": {
+          "type": "boolean"
+        },
+        "dimensionId": {
+          "type": "string",
+          "enum": ["eu-standard", "us-standard", "jp-standard", "square-modern"]
+        },
+        "layoutId": {
+          "type": "string",
+          "enum": [
+            "minimal-split",
+            "architectural",
+            "centered-editorial",
+            "executive-column"
+          ]
+        },
+        "fontPairingId": {
+          "type": "string",
+          "enum": [
+            "jakarta-dm",
+            "outfit-jakarta",
+            "cormorant-dm",
+            "playfair-inter",
+            "space-dm",
+            "merriweather-jakarta",
+            "jetbrains-inter",
+            "space-jetbrains"
+          ]
+        },
+        "emblemId": {
+          "type": "string",
+          "enum": ["aperture", "prism", "monolith", "lattice"]
+        },
+        "backVariant": {
+          "type": "string",
+          "enum": ["inverse", "tonal"]
+        },
+        "includeQrOnBack": {
+          "type": "boolean"
+        },
+        "qrMode": {
+          "type": "string",
+          "enum": ["vcard", "website"]
+        },
+        "subtleGradient": {
+          "type": "boolean"
+        },
+        "logoDataUrl": {
+          "type": "string",
+          "minLength": 30,
+          "maxLength": 90000,
+          "pattern": "^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$"
+        },
+        "avatarDataUrl": {
+          "type": "string",
+          "minLength": 30,
+          "maxLength": 90000,
+          "pattern": "^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$"
+        },
+        "avatarStyle": {
+          "type": "object",
+          "properties": {
+            "shape": {
+              "type": "string",
+              "enum": ["circle", "rounded", "square"]
+            },
+            "borderStyle": {
+              "type": "string",
+              "enum": ["none", "solid", "ring", "double"]
+            },
+            "borderWidth": {
+              "type": "integer",
+              "enum": [1, 2, 3]
+            },
+            "borderColorMode": {
+              "type": "string",
+              "enum": ["accent", "primary", "border", "light"]
+            }
+          },
+          "required": ["shape", "borderStyle", "borderWidth", "borderColorMode"]
+        },
+        "publishedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "shareId",
+        "cardId",
+        "ownerId",
+        "paletteId",
+        "useCustomPalette",
+        "dimensionId",
+        "layoutId",
+        "fontPairingId",
+        "emblemId",
+        "backVariant",
+        "includeQrOnBack",
+        "qrMode",
+        "subtleGradient",
+        "publishedAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -303,6 +492,18 @@
         "$ref": "#/entities/CardLogo"
       },
       "description": "Optimized custom uploaded card logos stored separately from card documents and scoped strictly to ownerId."
+    },
+    "/cardAvatars/{cardId}": {
+      "schema": {
+        "$ref": "#/entities/CardAvatar"
+      },
+      "description": "Optimized custom uploaded profile portraits stored separately from card documents and scoped strictly to ownerId."
+    },
+    "/publicCards/{shareId}": {
+      "schema": {
+        "$ref": "#/entities/PublicCard"
+      },
+      "description": "Published digital business card pages readable by exact shareId; list, create, update, and delete are strictly owner-scoped."
     },
     "/feedback/{feedbackId}": {
       "schema": {

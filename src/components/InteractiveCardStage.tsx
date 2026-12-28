@@ -2,6 +2,7 @@ import React, {useState} from 'react';
 import {BookOpen, Download, ExternalLink, RotateCw, Ruler} from 'lucide-react';
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {DEFAULT_NFC_CONFIG} from '../data/palettes';
+import {useLanguage} from '../i18n/LanguageContext';
 import type {
   CardDesignConfig,
   CardDimensionSpec,
@@ -44,6 +45,7 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
   onOpenNfcGuide,
 }) => {
   const prefersReducedMotion = useReducedMotion();
+  const {t} = useLanguage();
   const [tilt, setTilt] = useState({rotateX: 0, rotateY: 0});
 
   const handleMouseMove = (event: React.MouseEvent<HTMLDivElement>) => {
@@ -91,13 +93,13 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div
           role="group"
-          aria-label="Card preview mode"
+          aria-label={t.stagePreviewModeAria}
           className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#EAECEF] border border-[#DDE1E6]"
         >
           {(
             [
-              {id: 'flip', label: 'Interactive Flip'},
-              {id: 'side-by-side', label: 'Front & Back'},
+              {id: 'flip', label: t.stageFlipMode},
+              {id: 'side-by-side', label: t.stageSideBySideMode},
             ] as const
           ).map((mode) => {
             const active = viewMode === mode.id;
@@ -140,7 +142,7 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
             }`}
           >
             <Ruler className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Safe Margins</span>
+            <span>{t.stageSafeMargins}</span>
           </button>
 
           {viewMode === 'flip' && (
@@ -150,7 +152,7 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-white text-[#171A1D] border border-[#DDE1E6] hover:border-[#9CA5AF] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{activeSide === 'front' ? 'Show Back' : 'Show Front'}</span>
+              <span>{activeSide === 'front' ? t.stageShowBack : t.stageShowFront}</span>
             </button>
           )}
         </div>
@@ -186,7 +188,7 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
                 }}
                 role="button"
                 tabIndex={0}
-                aria-label={`Business card ${activeSide} view. Activate to flip.`}
+                aria-label={t.stageCardAria(activeSide)}
               >
                 <motion.div
                   className="relative w-full card-preserve-3d"
@@ -233,7 +235,7 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
                       : 'hover:text-[#171A1D]'
                   }`}
                 >
-                  Front Face
+                  {t.stageFrontFace}
                 </button>
                 <span aria-hidden="true">·</span>
                 <button
@@ -245,7 +247,7 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
                       : 'hover:text-[#171A1D]'
                   }`}
                 >
-                  Back Face
+                  {t.stageBackFace}
                 </button>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono tabular-nums text-[11px] text-[#5A626A]">
@@ -283,7 +285,7 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
                   />
                 </div>
                 <span className="text-xs font-medium text-[#5A626A]">
-                  Front · {dimension.label}
+                  {t.stageFrontLabel(dimension.label)}
                 </span>
               </motion.div>
 
@@ -306,7 +308,7 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
                   />
                 </div>
                 <span className="text-xs font-medium text-[#5A626A]">
-                  Back · {config.includeQrOnBack ? 'Emblem & QR Code' : 'Minimalist Emblem'}
+                  {t.stageBackLabel(config.includeQrOnBack)}
                 </span>
               </motion.div>
             </motion.div>
@@ -325,13 +327,13 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
               <div className="min-w-0">
                 <div className="text-xs font-semibold text-[#171A1D] truncate">
                   {activeNfc.enabled
-                    ? activeNfc.tapInstruction || 'Tap phone to save contact'
-                    : 'Digital Link Shortcuts'}
+                    ? activeNfc.tapInstruction || t.stageNfcDefaultTitle
+                    : t.stageLinkShortcutsTitle}
                 </div>
                 <div className="text-[11px] text-[#5A626A] truncate">
                   {activeNfc.enabled
-                    ? `Tap opens ${tapPayload.actionLabel}`
-                    : `${validShortcuts.length} active ${validShortcuts.length === 1 ? 'shortcut' : 'shortcuts'}`}
+                    ? t.stageTapOpens(tapPayload.actionLabel)
+                    : t.stageActiveShortcuts(validShortcuts.length)}
                 </div>
               </div>
             </div>
@@ -344,7 +346,7 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#1E2D2A] bg-[#F4F7F6] text-xs font-semibold text-[#1E2D2A] hover:bg-[#E7EFEC] transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Write NFC Guide</span>
+                  <span>{t.stageWriteNfcGuide}</span>
                 </button>
               )}
 
@@ -360,7 +362,7 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
                     <Download className="w-3.5 h-3.5" aria-hidden="true" />
                   )}
                   <span>
-                    {tapPayload.targetUrl ? 'Preview NFC Tap' : 'Test vCard Tap'}
+                    {tapPayload.targetUrl ? t.stagePreviewNfcTap : t.stageTestVCardTap}
                   </span>
                 </button>
               )}
@@ -371,8 +373,8 @@ export const InteractiveCardStage: React.FC<InteractiveCardStageProps> = ({
             <div className="rounded-xl border border-[#E6E9ED] bg-[#FAFBFD] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="text-[#4D555E]">
                 {tapPayload.targetUrl
-                  ? `NFC tap launches ${tapPayload.actionLabel}:`
-                  : 'vCard (.vcf) with embedded shortcuts downloaded.'}
+                  ? t.stageNfcLaunches(tapPayload.actionLabel)
+                  : t.stageVCardDownloaded}
               </span>
               {tapPayload.targetUrl && (
                 <a

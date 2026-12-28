@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type {User} from 'firebase/auth';
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
+import {useLanguage} from '../i18n/LanguageContext';
 import {
   deleteUserAccount,
   formatFirebaseAuthError,
@@ -57,6 +58,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   onBeforeAccountDelete,
 }) => {
   const prefersReducedMotion = useReducedMotion();
+  const {t} = useLanguage();
   const [authTab, setAuthTab] = useState<AuthTab>('signin');
   const [displayName, setDisplayName] = useState('');
   const [businessName, setBusinessName] = useState('');
@@ -108,19 +110,17 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     try {
       if (authTab === 'signup') {
         if (!displayName.trim()) {
-          setErrorMsg('Please enter your full name.');
+          setErrorMsg(t.acctErrFullName);
           setIsBusy(false);
           return;
         }
         if (password.length < 8) {
-          setErrorMsg('Password must contain at least 8 characters.');
+          setErrorMsg(t.acctErrWeakPw);
           setIsBusy(false);
           return;
         }
         await signUpWithEmail(displayName, businessName, email, password);
-        setInfoMsg(
-          'Account created. A verification link has been sent to your email address to enable cloud sync.',
-        );
+        setInfoMsg(t.acctSignupSuccess);
       } else {
         await signInWithEmail(email, password);
         onClose();
@@ -134,7 +134,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
 
   const handleResetPassword = async () => {
     if (!email.trim()) {
-      setErrorMsg('Enter your email address first to receive a password reset link.');
+      setErrorMsg(t.acctErrEnterEmailReset);
       return;
     }
     setIsBusy(true);
@@ -142,7 +142,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     setInfoMsg(null);
     try {
       await sendPasswordReset(email);
-      setInfoMsg('Password reset instructions sent to your email.');
+      setInfoMsg(t.acctPwResetSent(email.trim()));
     } catch (err) {
       setErrorMsg(formatFirebaseAuthError(err));
     } finally {
@@ -163,7 +163,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
         businessName,
       );
       onProfileUpdated(updated);
-      setInfoMsg('Account profile saved.');
+      setInfoMsg(t.acctProfileSaved);
     } catch (err) {
       setErrorMsg(formatFirebaseAuthError(err));
     } finally {
@@ -177,7 +177,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     setInfoMsg(null);
     try {
       await resendVerificationEmail();
-      setInfoMsg('Verification email sent. Check your inbox and click Refresh Status.');
+      setInfoMsg(t.acctEmailSent);
     } catch (err) {
       setErrorMsg(formatFirebaseAuthError(err));
     } finally {
@@ -193,9 +193,9 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       const refreshed = await refreshCurrentUser();
       if (refreshed?.emailVerified) {
         await onVerificationRefreshed?.(refreshed);
-        setInfoMsg('Email verified. Cloud card sync is active.');
+        setInfoMsg(t.acctEmailVerifiedOk);
       } else {
-        setInfoMsg('Email is not verified yet. Please click the link in your inbox.');
+        setInfoMsg(t.acctEmailNotVerifiedYet);
       }
     } catch (err) {
       setErrorMsg(formatFirebaseAuthError(err));
@@ -211,7 +211,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     setInfoMsg(null);
     try {
       await sendPasswordReset(user.email);
-      setInfoMsg(`Password reset email sent to ${user.email}.`);
+      setInfoMsg(t.acctPwResetSent(user.email));
     } catch (err) {
       setErrorMsg(formatFirebaseAuthError(err));
     } finally {
@@ -238,11 +238,11 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const handleDeleteAccount = async () => {
     if (!user) return;
     if (deletePhrase.trim().toUpperCase() !== 'DELETE') {
-      setErrorMsg('Type DELETE in the confirmation box to permanently delete your account.');
+      setErrorMsg(t.acctErrTypeDelete);
       return;
     }
     if (hasPasswordProvider && !deletePassword) {
-      setErrorMsg('Enter your current password to verify your identity.');
+      setErrorMsg(t.acctErrEnterPassword);
       return;
     }
 
@@ -276,7 +276,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             key="account-dialog"
             role="dialog"
             aria-modal="true"
-            aria-label="Account management"
+            aria-label={t.acctAria}
             initial={
               prefersReducedMotion ? {opacity: 1} : {opacity: 0, scale: 0.97, y: 8}
             }
@@ -298,19 +298,17 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 </div>
                 <div>
                   <h2 className="font-display text-base font-semibold text-[#171A1D]">
-                    {user ? 'Account Settings' : 'Account Access'}
+                    {user ? t.acctSettingsTitle : t.acctAccessTitle}
                   </h2>
                   <p className="text-xs text-[#5A626A]">
-                    {user
-                      ? 'Manage your profile and synced business cards'
-                      : 'Sign in or create an account to save cards across devices'}
+                    {user ? t.acctSettingsDesc : t.acctAccessDesc}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={onClose}
-                aria-label="Close account modal"
+                aria-label={t.closeLabel}
                 className="p-2 rounded-lg text-[#5A626A] hover:text-[#171A1D] hover:bg-[#F4F6F7] transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" aria-hidden="true" />
@@ -344,12 +342,12 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                       d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
                     />
                   </svg>
-                  <span>Continue with Google</span>
+                  <span>{t.acctContinueGoogle}</span>
                 </button>
 
                 <div className="flex items-center gap-3 text-[11px] text-[#6B747D]">
                   <div className="h-px flex-1 bg-[#E6E9ED]" />
-                  <span>or with email</span>
+                  <span>{t.acctOrWithEmail}</span>
                   <div className="h-px flex-1 bg-[#E6E9ED]" />
                 </div>
 
@@ -368,7 +366,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                         : 'text-[#5A626A]'
                     }`}
                   >
-                    Sign In
+                    {t.acctSignIn}
                   </button>
                   <button
                     type="button"
@@ -383,7 +381,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                         : 'text-[#5A626A]'
                     }`}
                   >
-                    Create Account
+                    {t.acctCreateAccount}
                   </button>
                 </div>
 
@@ -392,7 +390,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                     <>
                       <label className="flex flex-col gap-1">
                         <span className="text-[11px] font-medium text-[#4D555E]">
-                          Full Name
+                          {t.acctFullName}
                         </span>
                         <input
                           type="text"
@@ -400,21 +398,21 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                           maxLength={80}
                           value={displayName}
                           onChange={(e) => setDisplayName(e.target.value)}
-                          placeholder="Hermann Owono"
+                          placeholder={t.acctFullName}
                           className="rounded-lg border border-[#DCE0E5] bg-[#FAFBFD] px-3 py-2 text-xs text-[#171A1D] focus:border-[#1E2D2A] focus:bg-white focus:outline-none"
                         />
                       </label>
 
                       <label className="flex flex-col gap-1">
                         <span className="text-[11px] font-medium text-[#4D555E]">
-                          Company or Business Name (Optional)
+                          {t.acctCompanyOptional}
                         </span>
                         <input
                           type="text"
                           maxLength={80}
                           value={businessName}
                           onChange={(e) => setBusinessName(e.target.value)}
-                          placeholder="Korsa Systems"
+                          placeholder="Studio"
                           className="rounded-lg border border-[#DCE0E5] bg-[#FAFBFD] px-3 py-2 text-xs text-[#171A1D] focus:border-[#1E2D2A] focus:bg-white focus:outline-none"
                         />
                       </label>
@@ -423,7 +421,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
 
                   <label className="flex flex-col gap-1">
                     <span className="text-[11px] font-medium text-[#4D555E]">
-                      Email Address
+                      {t.acctEmailAddress}
                     </span>
                     <input
                       type="email"
@@ -438,7 +436,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
 
                   <label className="flex flex-col gap-1">
                     <span className="text-[11px] font-medium text-[#4D555E]">
-                      Password
+                      {t.acctPassword}
                     </span>
                     <div className="relative">
                       <input
@@ -452,15 +450,15 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder={
                           authTab === 'signup'
-                            ? 'Minimum 8 characters'
-                            : 'Enter your password'
+                            ? t.acctPwPlaceholderSignup
+                            : t.acctPwPlaceholderSignin
                         }
                         className="w-full rounded-lg border border-[#DCE0E5] bg-[#FAFBFD] pl-3 pr-9 py-2 text-xs text-[#171A1D] focus:border-[#1E2D2A] focus:bg-white focus:outline-none"
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword((prev) => !prev)}
-                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        aria-label={showPassword ? t.acctHidePw : t.acctShowPw}
                         className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#6B747D] hover:text-[#171A1D] cursor-pointer"
                       >
                         {showPassword ? (
@@ -489,10 +487,10 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                     className="mt-1 w-full px-4 py-2.5 rounded-lg bg-[#1E2D2A] text-xs font-medium text-white hover:bg-[#2B3F3B] disabled:opacity-50 transition-colors cursor-pointer"
                   >
                     {isBusy
-                      ? 'Please wait...'
+                      ? t.acctPleaseWait
                       : authTab === 'signup'
-                        ? 'Create Account'
-                        : 'Sign In'}
+                        ? t.acctCreateAccount
+                        : t.acctSignIn}
                   </button>
 
                   {authTab === 'signin' && (
@@ -501,7 +499,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                       onClick={handleResetPassword}
                       className="self-center text-xs text-[#5A626A] hover:text-[#171A1D] transition-colors cursor-pointer"
                     >
-                      Forgot password?
+                      {t.acctForgotPw}
                     </button>
                   )}
                 </form>
@@ -517,17 +515,17 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                       {user.emailVerified ? (
                         <span className="inline-flex items-center gap-1 text-[#1E2D2A] font-medium">
                           <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Verified · Cloud Sync Active</span>
+                          <span>{t.acctVerifiedActive}</span>
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 text-[#B45309] font-medium">
                           <Mail className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Verification Pending</span>
+                          <span>{t.acctVerificationPending}</span>
                         </span>
                       )}
                       <span aria-hidden="true">·</span>
                       <span className="font-mono tabular-nums">
-                        {savedCardsCount} {savedCardsCount === 1 ? 'Card' : 'Cards'}
+                        {t.savedCardsCount(savedCardsCount)}
                       </span>
                     </div>
                   </div>
@@ -536,7 +534,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 {!user.emailVerified && (
                   <div className="p-3 rounded-xl bg-[#FEFCE8] border border-[#FDE68A] flex flex-col gap-2">
                     <p className="text-xs text-[#854D0E] leading-relaxed">
-                      Verify your email address via the link sent to your inbox to sync your created and redesigned cards to Firestore.
+                      {t.acctVerifyDesc}
                     </p>
                     <div className="flex items-center gap-2">
                       <button
@@ -545,7 +543,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                         onClick={handleResendVerification}
                         className="px-3 py-1.5 rounded-lg bg-white border border-[#E5D38A] text-xs font-medium text-[#713F12] cursor-pointer"
                       >
-                        Resend Email
+                        {t.acctResendEmail}
                       </button>
                       <button
                         type="button"
@@ -554,7 +552,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1E2D2A] text-xs font-medium text-white cursor-pointer"
                       >
                         <RefreshCw className="w-3 h-3" aria-hidden="true" />
-                        <span>Refresh Status</span>
+                        <span>{t.refreshStatus}</span>
                       </button>
                     </div>
                   </div>
@@ -563,7 +561,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 <form onSubmit={handleProfileSave} className="flex flex-col gap-3">
                   <label className="flex flex-col gap-1">
                     <span className="text-[11px] font-medium text-[#4D555E]">
-                      Display Name
+                      {t.acctDisplayName}
                     </span>
                     <input
                       type="text"
@@ -577,7 +575,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
 
                   <label className="flex flex-col gap-1">
                     <span className="text-[11px] font-medium text-[#4D555E]">
-                      Business / Company Name
+                      {t.acctBusinessLabel}
                     </span>
                     <input
                       type="text"
@@ -607,7 +605,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                         className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#DCE0E5] text-xs font-medium text-[#5A626A] hover:text-[#171A1D] hover:bg-[#F6F7F8] transition-colors cursor-pointer"
                       >
                         <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Sign Out</span>
+                        <span>{t.acctSignOut}</span>
                       </button>
 
                       {hasPasswordProvider && (
@@ -618,7 +616,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#DCE0E5] text-xs font-medium text-[#5A626A] hover:text-[#171A1D] hover:bg-[#F6F7F8] transition-colors cursor-pointer"
                         >
                           <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Reset Password</span>
+                          <span>{t.acctResetPassword}</span>
                         </button>
                       )}
                     </div>
@@ -628,7 +626,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                       disabled={isBusy}
                       className="px-4 py-2 rounded-lg bg-[#1E2D2A] text-xs font-medium text-white hover:bg-[#2B3F3B] disabled:opacity-50 transition-colors cursor-pointer"
                     >
-                      {isBusy ? 'Saving...' : 'Save Profile'}
+                      {isBusy ? t.acctSaving : t.acctSaveProfile}
                     </button>
                   </div>
                 </form>
@@ -638,7 +636,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                   {!showDeleteConfirm ? (
                     <div className="flex items-center justify-between gap-3">
                       <span className="text-[11px] text-[#5A626A]">
-                        Permanently remove your account and all saved cards
+                        {t.acctDeleteHint}
                       </span>
                       <button
                         type="button"
@@ -651,7 +649,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#FCA5A5] text-xs font-medium text-[#B91C1C] hover:bg-[#FEF2F2] transition-colors cursor-pointer shrink-0"
                       >
                         <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Delete Account</span>
+                        <span>{t.acctDeleteAccount}</span>
                       </button>
                     </div>
                   ) : (
@@ -662,23 +660,21 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                           aria-hidden="true"
                         />
                         <div className="text-xs text-[#991B1B] leading-relaxed">
-                          <strong className="font-semibold">Permanent action:</strong>{' '}
-                          Your profile, all {savedCardsCount} saved{' '}
-                          {savedCardsCount === 1 ? 'card' : 'cards'}, and local session cache will be permanently erased.
+                          {t.acctDeleteWarning(savedCardsCount)}
                         </div>
                       </div>
 
                       {hasPasswordProvider && (
                         <label className="flex flex-col gap-1">
                           <span className="text-[11px] font-medium text-[#7F1D1D]">
-                            Current Password
+                            {t.acctCurrentPassword}
                           </span>
                           <input
                             type="password"
                             autoComplete="current-password"
                             value={deletePassword}
                             onChange={(e) => setDeletePassword(e.target.value)}
-                            placeholder="Enter your password"
+                            placeholder={t.acctPwPlaceholderSignin}
                             className="rounded-lg border border-[#FCA5A5] bg-white px-3 py-1.5 text-xs text-[#171A1D] focus:border-[#B91C1C] focus:outline-none"
                           />
                         </label>
@@ -686,7 +682,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
 
                       <label className="flex flex-col gap-1">
                         <span className="text-[11px] font-medium text-[#7F1D1D]">
-                          Type DELETE to confirm
+                          {t.acctTypeDelete}
                         </span>
                         <input
                           type="text"
@@ -710,7 +706,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                           }}
                           className="px-3 py-1.5 rounded-lg border border-[#E5E7EB] bg-white text-xs font-medium text-[#374151] hover:bg-[#F9FAFB] cursor-pointer"
                         >
-                          Cancel
+                          {t.cancelBtn}
                         </button>
                         <button
                           type="button"
@@ -719,7 +715,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                           className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#B91C1C] text-xs font-medium text-white hover:bg-[#991B1B] disabled:opacity-50 transition-colors cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>{isBusy ? 'Deleting...' : 'Confirm Delete'}</span>
+                          <span>{isBusy ? t.acctDeleting : t.acctConfirmDelete}</span>
                         </button>
                       </div>
                     </div>
